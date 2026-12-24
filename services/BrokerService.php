@@ -83,6 +83,8 @@ class BrokerService
         }
         $continueUrl = $this->localContinueUrl($continueUrl);
         $expiresAt = $this->clock->now()->getTimestamp() + self::STATE_TTL;
+        $nonce = $this->random->token(32);
+        $verifier = JwtService::base64url(random_bytes(32));
         $state = $this->signState([
             'p' => $provider->code,
             'n' => $this->random->token(16),
@@ -92,6 +94,9 @@ class BrokerService
 
         try {
             ApplicationRuntime::db()->createCommand()->insert('broker_login_states', [
+                'nonce' => $nonce,
+                'verifier' => $this->crypto->encrypt($verifier),
+                'provider_version' => $this->version($provider),
                 'state_hash' => hash('sha256', $state),
                 'browser_hash' => hash('sha256', $browserContext),
                 'provider_id' => (string)$provider->getAttribute('id'),
@@ -108,6 +113,9 @@ class BrokerService
             'redirect_uri' => $this->callbackUrl((string)$provider->code),
             'scope' => $provider->scopes,
             'state' => $state,
+            'nonce' => $nonce,
+            'code_challenge' => JwtService::base64url(hash('sha256', $verifier, true)),
+            'code_challenge_method' => 'S256',
         ]);
         if ($redirect === null) {
             return $this->failure('broker_start_failed', 'failed to start external authentication', 500);
@@ -142,7 +150,8 @@ class BrokerService
             return $this->failure('broker_authentication_failed', 'external authentication failed');
         }
 
-        if (!$this->consumeState($provider, $rawState, $browserContext)) {
+        $context = $this->consumeState($provider, $rawState, $browserContext);
+        if (!$context || $context['provider_version'] !== $this->version($provider)) {
             return $this->failure('broker_authentication_failed', 'external authentication failed');
         }
 
@@ -151,14 +160,23 @@ class BrokerService
             AuditService::record(null, 'broker_login_failed', 'identity_provider', $providerCode, true);
             return $this->failure('broker_authentication_failed', 'external authentication failed');
         }
-        $identity = $this->fetchIdentity($provider, $code);
+        $identity = $this->fetchIdentity($provider, $code, $context);
         if (!$identity) {
             Yii::warning('broker identity fetch failed', 'broker');
             AuditService::record(null, 'broker_login_failed', 'identity_provider', $providerCode, true);
             return $this->failure('broker_authentication_failed', 'external authentication failed');
         }
 
-        $user = $this->resolveUser($provider, $identity);
+        $user = ApplicationRuntime::db()->transaction(function ($db) use ($provider, $identity) {
+            $current = IdentityProvider::findBySql(
+                'SELECT * FROM identity_providers WHERE id = :id AND enabled FOR SHARE',
+                [':id' => $provider->id]
+            )->one();
+            if (!$current || $this->version($current) !== $this->version($provider)) {
+                return null;
+            }
+            return $this->resolveUser($provider, $identity);
+        });
         if (!$user) {
             Yii::warning('broker user resolution failed', 'broker');
             AuditService::record(null, 'broker_login_failed', 'identity_provider', $providerCode, true);
@@ -170,6 +188,12 @@ class BrokerService
             Yii::warning('broker session issuance failed', 'broker');
             AuditService::record(null, 'broker_login_failed', 'identity_provider', $providerCode, true);
             return $this->failure('broker_authentication_failed', 'external authentication failed');
+        }
+        if (!empty($auth->data['mfa_required'])) {
+            return ServiceResult::success([
+                'continue' => $this->localContinueUrl((string)($state['c'] ?? '')),
+                'challenge' => $auth->data,
+            ]);
         }
         AuditService::record($user->id, 'broker_login_success', 'identity_provider', $providerCode, true);
 
@@ -192,16 +216,21 @@ class BrokerService
         }
 
         $provider = IdentityProvider::findOne(['code' => $providerCode, 'enabled' => true]);
-        return $provider ? $this->consumeState($provider, $rawState, $browserContext) : false;
+        return $provider ? (bool)$this->consumeState($provider, $rawState, $browserContext) : false;
+    }
+
+    private function version(IdentityProvider $provider): string
+    {
+        return hash('sha256', serialize($provider->getAttributes()));
     }
 
     private function consumeState(
         IdentityProvider $provider,
         string $rawState,
         string $browserContext
-    ): bool {
+    ): ?array {
         if (!$this->isValidBrowserContext($browserContext)) {
-            return false;
+            return null;
         }
 
         // Условное обновление делает callback одноразовым даже при параллельных запросах.
@@ -212,13 +241,13 @@ class BrokerService
                AND browser_hash = :browser_hash
                AND provider_id = :provider_id
                AND consumed_at IS NULL
-               AND expires_at > now()',
+               AND expires_at > now() RETURNING nonce, verifier, provider_version',
             [
                 ':state_hash' => hash('sha256', $rawState),
                 ':browser_hash' => hash('sha256', $browserContext),
                 ':provider_id' => (string)$provider->getAttribute('id'),
             ]
-        )->execute() === 1;
+        )->queryOne() ?: null;
     }
 
     private function isValidBrowserContext(string $browserContext): bool
@@ -275,7 +304,7 @@ class BrokerService
         return $base . '?' . implode('&', $parts) . $fragment;
     }
 
-    private function fetchIdentity(IdentityProvider $provider, string $code): ?array
+    private function fetchIdentity(IdentityProvider $provider, string $code, array $context): ?array
     {
         $secret = $this->crypto->decrypt((string)$provider->client_secret);
         $tokenBody = http_build_query([
@@ -284,12 +313,17 @@ class BrokerService
             'redirect_uri' => $this->callbackUrl((string)$provider->code),
             'client_id' => $provider->client_id,
             'client_secret' => $secret,
+            'code_verifier' => $this->crypto->decrypt($context['verifier']),
         ]);
         $token = $this->outboundHttp->requestJson((string)$provider->token_url, 'POST', $tokenBody, [
             'Content-Type: application/x-www-form-urlencoded',
             'Accept: application/json',
         ]);
-        if (!$token || empty($token['access_token'])) {
+        if (!is_string($token['access_token'] ?? null) || !preg_match('/^[a-zA-Z0-9._~+\/-]+=*$/D', $token['access_token'])) {
+            return null;
+        }
+        $subject = (new BrokerTokenValidator($this->outboundHttp))->subject($provider, $token, $context['nonce']);
+        if ($subject === null) {
             Yii::warning('broker token exchange failed', 'broker');
             return null;
         }
@@ -304,8 +338,7 @@ class BrokerService
             return null;
         }
 
-        $subject = isset($info['sub']) ? (string)$info['sub'] : (isset($info['id']) ? (string)$info['id'] : '');
-        if ($subject === '') {
+        if (($info['sub'] ?? null) !== $subject) {
             Yii::warning('broker userinfo subject is missing', 'broker');
             return null;
         }

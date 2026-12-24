@@ -26,6 +26,7 @@ class BootstrapServiceTest extends TestCase
 
         $this->transaction = Yii::$app->db->beginTransaction();
         Yii::$app->db->createCommand('DELETE FROM users')->execute();
+        Yii::$app->db->createCommand('DELETE FROM installation')->execute();
     }
 
     protected function tearDown(): void
@@ -66,6 +67,8 @@ class BootstrapServiceTest extends TestCase
         )->queryScalar();
         $this->assertSame(1, $auditCount);
 
+        Yii::$app->db->createCommand('DELETE FROM users')->execute();
+        $this->assertTrue((new BootstrapService())->status()['initialized']);
         $second = (new BootstrapService())->createAdmin([
             'username' => 'second-admin',
             'email' => 'second@example.test',
@@ -73,6 +76,36 @@ class BootstrapServiceTest extends TestCase
         ]);
         $this->assertSame(409, $second['status']);
         $this->assertSame(['error' => 'system already initialized'], $second['data']);
+    }
+
+    public function testProductionHttpCreationIsForbiddenEvenWithValidCredentials(): void
+    {
+        $environment = Yii::$app->params['environment'];
+        Yii::$app->params['environment'] = 'prod';
+        try {
+            $service = new BootstrapService();
+            $this->assertSame(403, $service->createAdmin([
+                'username' => 'admin', 'email' => 'admin@example.test', 'password' => 'bootstrap-password-123',
+            ])['status']);
+            $this->assertFalse($service->status()['initialized']);
+        } finally {
+            Yii::$app->params['environment'] = $environment;
+        }
+    }
+
+    public function testFailedAuditRollsBackInitialization(): void
+    {
+        Yii::$app->db->createCommand(
+            "ALTER TABLE audit_logs ADD CONSTRAINT fixture_bootstrap_failure
+             CHECK (action <> 'bootstrap_completed') NOT VALID"
+        )->execute();
+        $service = new BootstrapService();
+        $result = $service->createAdmin([
+            'username' => 'rollback-admin', 'email' => 'rollback@example.test', 'password' => 'bootstrap-password-123',
+        ]);
+        $this->assertSame(500, $result['status']);
+        $this->assertFalse($service->status()['initialized']);
+        $this->assertSame(0, (int)Yii::$app->db->createCommand('SELECT count(*) FROM users')->queryScalar());
     }
 
     public function testRequiredIdentityFieldsAreValidatedBeforePassword(): void

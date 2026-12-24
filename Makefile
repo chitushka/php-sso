@@ -1,5 +1,6 @@
 .PHONY: build build-test build-browser runtime-check up up-development down migrate lint cs analyse unit phpunit-integration coverage audit verify-assets verify-docs secret-scan migration-check quality cleanup integration integration-client integration-broker integration-ldap integration-ldap-external browser-smoke ci deployment-check db-invariant-check db-invariant-repair encryption-key-rotate-dry-run encryption-key-rotate local-encryption-key-generate local-secure-runtime-configure backup-restore-test maintenance-on maintenance-off smoke smoke-authenticated smoke-authenticated-local smoke-local
 
+PRODUCTION = docker compose -f docker-compose.yml -f docker-compose.production.yml --profile operations
 TEST_RUN = docker compose --profile test run --rm test
 TEST_RUN_NODEPS = docker compose --profile test run --rm --no-deps test
 
@@ -21,7 +22,7 @@ runtime-check:
 	docker run --rm -v "$(CURDIR)/scripts/ci/runtime_check.php:/tmp/runtime_check.php:ro" --entrypoint php sso-php-app:latest /tmp/runtime_check.php
 
 up:
-	docker compose --profile operations up -d
+	$(PRODUCTION) up -d postgres app web https-proxy cleanup-scheduler
 
 up-development:
 	docker compose -f docker-compose.yml -f docker-compose.development.yml --env-file .env.development --profile operations up -d
@@ -30,7 +31,7 @@ down:
 	docker compose --profile operations down
 
 migrate:
-	docker compose --profile operations run --rm migrate
+	$(PRODUCTION) run --rm migrate
 
 lint:
 	$(TEST_RUN_NODEPS) composer lint
@@ -72,7 +73,7 @@ authorization-check:
 	docker run --rm -v "$(CURDIR):/app:ro" -w /app node:20-alpine node --test tests/Browser/authorization-continuation.check.cjs
 
 cleanup:
-	docker compose run --rm app php yii cleanup/run
+	$(PRODUCTION) run --rm cleanup-scheduler php yii cleanup/run
 
 integration:
 	$(TEST_RUN) sh -lc "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && (SSO_OUTBOUND_HOST_ALLOWLIST=127.0.0.1 SSO_RATE_LIMIT_PER_MINUTE=1000 SSO_RATE_LIMIT_BURST=1000 php -S 127.0.0.1:8081 -t web web/router.php >/tmp/sso-php-integration.log 2>&1 &) && (php -S 127.0.0.1:8082 -t tests/Fixtures/backchannel_logout tests/Fixtures/backchannel_logout/router.php >/tmp/sso-php-backchannel.log 2>&1 &) && sleep 1 && SSO_TEST_BASE_URL=http://127.0.0.1:8081 SSO_TEST_BACKCHANNEL_URL=http://127.0.0.1:8082 php tests/Integration/oauth_flow.php || { status=$$?; cat /tmp/sso-php-integration.log /tmp/sso-php-backchannel.log; exit $$status; }"
@@ -85,7 +86,7 @@ integration-broker:
 
 integration-ldap:
 	docker compose --profile integration up -d --wait postgres ldap-test
-	docker compose --profile test --profile integration run --rm --no-deps -e SSO_LDAP_ALLOW_INSECURE=true -e SSO_LDAP_ALLOWED_HOSTS=ldap-test -e SSO_TEST_LDAP_HOST=ldap-test -e SSO_TEST_LDAP_PORT=389 -e SSO_TEST_LDAP_BIND_DN=cn=admin,dc=example,dc=org -e SSO_TEST_LDAP_BIND_PASSWORD=admin-password -e SSO_TEST_LDAP_BASE_DN=ou=people,dc=example,dc=org -e SSO_TEST_LDAP_LOGIN=fixture-user -e SSO_TEST_LDAP_PASSWORD=fixture-password -e SSO_TEST_LDAP_GROUP_DN=cn=sso-users,ou=groups,dc=example,dc=org -e SSO_TEST_LDAP_GROUP_ATTRIBUTE=departmentNumber test sh -lc "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && php tests/Integration/ldap_bind_flow.php"
+	docker compose --profile test --profile integration run --rm --no-deps -e SSO_LDAP_ALLOW_INSECURE=false -e SSO_TEST_LDAP_START_TLS=1 -e SSO_LDAP_CA_CERT=/fixture-ca/ca.crt -e LDAPTLS_CACERT=/fixture-ca/ca.crt -e SSO_LDAP_ALLOWED_HOSTS=ldap-test,wrong-ldap-name -e SSO_TEST_LDAP_HOST=ldap-test -e SSO_TEST_LDAP_PORT=389 -e SSO_TEST_LDAP_BIND_DN=cn=admin,dc=example,dc=org -e SSO_TEST_LDAP_BIND_PASSWORD=admin-password -e SSO_TEST_LDAP_BASE_DN=ou=people,dc=example,dc=org -e SSO_TEST_LDAP_LOGIN=fixture-user -e SSO_TEST_LDAP_PASSWORD=fixture-password -e SSO_TEST_LDAP_GROUP_DN=cn=sso-users,ou=groups,dc=example,dc=org -e SSO_TEST_LDAP_GROUP_ATTRIBUTE=departmentNumber test sh -lc "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && php tests/Integration/ldap_bind_flow.php"
 	docker compose --profile integration stop ldap-test
 
 integration-ldap-external:
@@ -97,19 +98,19 @@ browser-smoke: build-test build-browser
 ci: build build-test build-browser runtime-check quality migration-check unit phpunit-integration coverage integration integration-client integration-broker integration-ldap browser-smoke audit
 
 deployment-check:
-	docker compose run --rm app php yii deployment/check
+	$(PRODUCTION) run --rm app php yii deployment/check
 
 db-invariant-check:
-	docker compose run --rm app php yii deployment/repair-db-invariants
+	$(PRODUCTION) run --rm app php yii deployment/repair-db-invariants
 
 db-invariant-repair:
-	docker compose run --rm app php yii deployment/repair-db-invariants --apply=1
+	$(PRODUCTION) run --rm app php yii deployment/repair-db-invariants --apply=1
 
 encryption-key-rotate-dry-run:
-	docker compose run --rm -e SSO_OLD_ENCRYPTION_KEY -e SSO_NEW_ENCRYPTION_KEY app php yii deployment/rotate-encryption-key
+	$(PRODUCTION) run --rm -e SSO_OLD_ENCRYPTION_KEY -e SSO_NEW_ENCRYPTION_KEY app php yii deployment/rotate-encryption-key
 
 encryption-key-rotate:
-	docker compose run --rm -e SSO_OLD_ENCRYPTION_KEY -e SSO_NEW_ENCRYPTION_KEY app php yii deployment/rotate-encryption-key --apply=1
+	$(PRODUCTION) run --rm -e SSO_OLD_ENCRYPTION_KEY -e SSO_NEW_ENCRYPTION_KEY app php yii deployment/rotate-encryption-key --apply=1
 
 local-encryption-key-generate:
 	docker compose run --rm app php yii deployment/generate-local-encryption-key
@@ -127,10 +128,10 @@ maintenance-off:
 	docker compose --profile operations run --rm maintenance-off
 
 smoke:
-	docker compose --profile test run --rm --no-deps test php tests/Integration/deployment_smoke.php
+	$(PRODUCTION) --profile test run --rm --no-deps --env-from-file "$$SSO_SMOKE_ENV" test php tests/Integration/deployment_smoke.php
 
 smoke-authenticated:
-	docker compose --profile test run --rm --no-deps test php tests/Integration/deployment_authenticated_smoke.php
+	$(PRODUCTION) --profile test run --rm --no-deps --env-from-file "$$SSO_SMOKE_ENV" test php tests/Integration/deployment_authenticated_smoke.php
 
 smoke-authenticated-local:
 	docker compose --profile test run --rm --no-deps test php tests/Integration/deployment_authenticated_smoke_local.php

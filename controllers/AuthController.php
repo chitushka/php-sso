@@ -54,6 +54,21 @@ class AuthController extends ApiController
         return $result->data;
     }
 
+    public function actionPendingMfa(): array
+    {
+        Yii::$app->response->headers->set('Cache-Control', 'no-store');
+        $cookie = Yii::$app->request->cookies->getValue('broker_mfa', '');
+        try {
+            $data = json_decode((new \app\services\CryptoService())->decrypt($cookie), true);
+            if (($data['expires'] ?? 0) > time() && isset($data['challenge']['mfa_token'])) {
+                return $data['challenge'];
+            }
+        } catch (\Throwable $exception) {
+            return $this->fail(401, 'invalid challenge');
+        }
+        return $this->fail(401, 'invalid challenge');
+    }
+
     public function actionVerifyMfa(): array
     {
         $fields = ['mfa_token', 'code'];
@@ -95,7 +110,8 @@ class AuthController extends ApiController
             'access_token' => $auth->issueAccessToken(
                 $authentication['user'],
                 null,
-                (int)$authentication['auth_time']
+                (int)$authentication['auth_time'],
+                $authentication['mfa_verified']
             ),
             'user' => $authentication['user']->publicData(),
         ];
@@ -255,7 +271,11 @@ class AuthController extends ApiController
             return $this->fail(409, 'mfa already enabled');
         }
 
-        return $this->mfa->setup($user);
+        try {
+            return $this->mfa->setup($user);
+        } catch (\DomainException $exception) {
+            return $this->fail(409, 'enrollment unavailable');
+        }
     }
 
     public function actionMfaEnable(): array

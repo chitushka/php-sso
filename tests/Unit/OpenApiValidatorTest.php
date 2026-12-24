@@ -313,6 +313,8 @@ final class OpenApiValidatorTest extends TestCase
             'client_id' => 'sso',
             'authorize_url' => 'https://idp.example.org/authorize',
             'token_url' => 'https://idp.example.org/token',
+            'issuer' => 'https://idp.example.test',
+            'jwks_url' => 'https://idp.example.test/jwks',
             'userinfo_url' => 'https://idp.example.org/userinfo',
         ]);
         $this->admin->validateRequest('POST', '/api/v1/oauth/clients', 'application/json', [
@@ -436,6 +438,8 @@ final class OpenApiValidatorTest extends TestCase
             'client_id' => 'sso',
             'authorize_url' => 'https://idp.example.org/authorize',
             'token_url' => 'https://idp.example.org/token',
+            'issuer' => 'https://idp.example.test',
+            'jwks_url' => 'https://idp.example.test/jwks',
             'userinfo_url' => 'https://idp.example.org/userinfo',
             'scopes' => 'openid profile email',
             'enabled' => true,

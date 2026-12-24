@@ -50,6 +50,9 @@ $smtpUsername = (string)Environment::value('SSO_SMTP_USERNAME', '');
 $smtpStartTls = Environment::bool('SSO_SMTP_STARTTLS', false);
 
 if ($production) {
+    if (Environment::bool('SSO_LDAP_ALLOW_INSECURE', false)) {
+        throw new RuntimeException('production LDAP requires TLS');
+    }
     foreach (['SSO_JWT_SECRET' => $jwtSecret, 'SSO_ENCRYPTION_KEY' => $encryptionKey] as $name => $value) {
         if (strlen($value) < 32 || stripos($value, 'change-me') !== false) {
             throw new RuntimeException($name . ' must be a production secret');
@@ -72,6 +75,7 @@ if ($production) {
 return [
     'version' => '1.0.0',
     'environment' => $environment,
+    'adminMfa' => $production || getenv('SSO_ADMIN_MFA') === '1',
     'issuer' => $issuer,
     'apiAudience' => $audience,
     'jwtSecret' => $jwtSecret,
@@ -79,7 +83,7 @@ return [
     'accessTokenTtl' => Environment::int('SSO_ACCESS_TOKEN_TTL', 900, 60, 86400),
     'sessionTtl' => Environment::int('SSO_SESSION_TTL', 2592000, 300, 31536000),
     'refreshTokenTtl' => Environment::int('SSO_REFRESH_TOKEN_TTL', 2592000, 300, 31536000),
-    'cookieSecure' => Environment::bool('SSO_COOKIE_SECURE', false),
+    'cookieSecure' => Environment::bool('SSO_COOKIE_SECURE', $production),
     'maxBodyBytes' => Environment::int('SSO_MAX_BODY_BYTES', 1048576, 1024, 10485760),
     'rateLimitPerMinute' => Environment::int('SSO_RATE_LIMIT_PER_MINUTE', 30, 1, 100000),
     'rateLimitBurst' => Environment::int('SSO_RATE_LIMIT_BURST', 10, 1, 100000),

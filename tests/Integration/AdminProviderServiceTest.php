@@ -67,6 +67,8 @@ class AdminProviderServiceTest extends TestCase
                 'client_id' => 'client-' . $unsupportedType,
                 'authorize_url' => 'https://idp.example.test/authorize',
                 'token_url' => 'https://idp.example.test/token',
+                'issuer' => 'https://idp.example.test',
+                'jwks_url' => 'https://idp.example.test/jwks',
                 'userinfo_url' => 'https://idp.example.test/userinfo',
             ]);
             $this->assertSame(400, $unsupported['status']);
@@ -81,6 +83,8 @@ class AdminProviderServiceTest extends TestCase
             'client_secret' => 'super-secret',
             'authorize_url' => 'https://idp.example.test/authorize',
             'token_url' => 'https://idp.example.test/token',
+            'issuer' => 'https://idp.example.test',
+            'jwks_url' => 'https://idp.example.test/jwks',
             'userinfo_url' => 'https://idp.example.test/userinfo',
             'scopes' => 'openid email',
             'enabled' => true,

@@ -154,21 +154,23 @@ class DeploymentCheckService
     private function checkSchema(): array
     {
         $tables = [
+            'installation' => ['initialized'],
+            'pending_authorizations' => ['id', 'browser_hash', 'session_hash', 'step', 'params', 'expires_at'],
             'ldap_providers' => ['id', 'bind_password', 'enabled', 'created_at'],
-            'users' => ['id', 'password_hash', 'mfa_secret', 'tokens_invalid_before', 'ldap_provider_id'],
-            'sessions' => ['id', 'user_id', 'token_hash', 'expires_at', 'revoked_at'],
+            'users' => ['id', 'password_hash', 'mfa_secret', 'tokens_invalid_before', 'ldap_provider_id', 'ldap_subject', 'mfa_reenroll'],
+            'sessions' => ['id', 'user_id', 'token_hash', 'expires_at', 'revoked_at', 'auth_method', 'mfa_verified'],
             'audit_logs' => ['id', 'actor_user_id', 'actor_type', 'actor_id', 'action', 'target_type', 'target_id'],
             'oauth_clients' => ['id', 'client_id', 'client_secret_hash', 'redirect_uris', 'backchannel_logout_uri'],
-            'oauth_authorization_codes' => ['id', 'code_hash', 'code_challenge', 'nonce', 'used_at'],
+            'oauth_authorization_codes' => ['id', 'code_hash', 'code_challenge', 'nonce', 'used_at', 'auth_time', 'auth_method', 'mfa_verified'],
             'oidc_signing_keys' => ['id', 'kid', 'private_key_pem', 'status', 'expires_at'],
-            'refresh_tokens' => ['id', 'token_hash', 'family_id', 'rotated_at', 'revoked_at', 'auth_time'],
+            'refresh_tokens' => ['id', 'token_hash', 'family_id', 'rotated_at', 'revoked_at', 'auth_time', 'auth_method', 'mfa_verified'],
             'login_attempts' => ['username', 'ip', 'attempts', 'locked_until'],
             'roles' => ['id', 'code'],
             'permissions' => ['id', 'code', 'resource', 'action'],
             'role_permissions' => ['role_id', 'permission_id'],
             'user_roles' => ['user_id', 'role_id'],
             'user_consents' => ['user_id', 'client_id', 'scopes'],
-            'one_time_tokens' => ['id', 'user_id', 'purpose', 'token_hash'],
+            'one_time_tokens' => ['id', 'user_id', 'purpose', 'token_hash', 'auth_method', 'enrollment_hash'],
             'revoked_access_tokens' => ['jti', 'expires_at', 'revoked_at'],
             'rate_limit_buckets' => ['bucket_key', 'tokens', 'updated_at', 'expires_at', 'last_allowed'],
             'metric_counters' => ['metric_key', 'metric_value', 'updated_at'],
@@ -177,9 +179,9 @@ class DeploymentCheckService
             'group_roles' => ['group_id', 'role_id'],
             'user_groups' => ['user_id', 'group_id', 'source'],
             'ldap_group_mappings' => ['id', 'provider_id', 'ldap_group', 'group_id'],
-            'identity_providers' => ['id', 'code', 'client_secret', 'authorize_url', 'token_url'],
+            'identity_providers' => ['id', 'code', 'client_secret', 'authorize_url', 'token_url', 'issuer', 'jwks_url', 'signing_alg'],
             'federated_identities' => ['provider_id', 'external_subject', 'user_id'],
-            'broker_login_states' => ['state_hash', 'browser_hash', 'provider_id', 'expires_at', 'consumed_at'],
+            'broker_login_states' => ['state_hash', 'browser_hash', 'provider_id', 'expires_at', 'consumed_at', 'nonce', 'verifier', 'provider_version'],
             'cache' => ['id', 'expire', 'data'],
         ];
 
@@ -235,6 +237,9 @@ class DeploymentCheckService
             'chk_oidc_signing_keys_lifecycle',
         ];
         $indexes = [
+            'pending_expiry',
+            'ldap_identity',
+            'single_active_directory',
             'idx_sessions_cleanup',
             'idx_oauth_codes_cleanup',
             'idx_refresh_tokens_cleanup',
@@ -293,7 +298,7 @@ class DeploymentCheckService
 
     private function schemaTriggerResult(): array
     {
-        $expected = ['trg_users_federated_link', 'trg_federated_identities_user_link'];
+        $expected = ['mark_initialized', 'trg_users_federated_link', 'trg_federated_identities_user_link'];
         $actual = $this->db->createCommand(
             "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY(:names)"
         )->bindValue(':names', '{' . implode(',', $expected) . '}')->queryColumn();

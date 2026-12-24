@@ -28,14 +28,23 @@ class MfaService
     public function createEnrollmentSecret(User $user): string
     {
         $secret = $this->base32Encode(random_bytes(20));
-        $user->mfa_secret = (new CryptoService())->encrypt($secret);
-        $user->mfa_enabled = false;
-        $user->mfa_last_used_counter = 0;
-        if (!$user->save(false, ['mfa_secret', 'mfa_enabled', 'mfa_last_used_counter'])) {
-            throw new \RuntimeException('failed to persist MFA enrollment');
+        $encrypted = (new CryptoService())->encrypt($secret);
+        $changed = User::updateAll(
+            ['mfa_secret' => $encrypted, 'mfa_last_used_counter' => 0],
+            ['id' => $user->id, 'status' => User::STATUS_ACTIVE, 'mfa_enabled' => false]
+        );
+        if ($changed !== 1) {
+            throw new \DomainException('enrollment unavailable');
         }
-
+        $user->mfa_secret = $encrypted;
+        $user->mfa_last_used_counter = 0;
         return $secret;
+    }
+
+    public function required(User $user): bool
+    {
+        return $user->mfa_enabled || $user->mfa_reenroll || (ApplicationRuntime::param('adminMfa', false)
+            && (new AdminInvariantService())->userIsActiveAdmin($user->id));
     }
 
     private function enrollmentPayload(User $user, string $secret): array
@@ -89,8 +98,9 @@ class MfaService
             }
             $user->mfa_secret = (new CryptoService())->encrypt($secret);
             $user->mfa_enabled = true;
+            $user->mfa_reenroll = false;
             $user->mfa_last_used_counter = $counter;
-            if (!$user->save(false, ['mfa_secret', 'mfa_enabled', 'mfa_last_used_counter'])) {
+            if (!$user->save(false, ['mfa_secret', 'mfa_enabled', 'mfa_last_used_counter', 'mfa_reenroll'])) {
                 throw new \RuntimeException('failed to enable MFA');
             }
             $codes = $this->replaceRecoveryCodes($user);
@@ -109,6 +119,9 @@ class MfaService
 
     public function disable(User $user, string $code): array
     {
+        if (ApplicationRuntime::param('adminMfa') && (new AdminInvariantService())->userIsActiveAdmin($user->id)) {
+            return ['status' => 403, 'data' => ['error' => 'administrator MFA is mandatory']];
+        }
         if (!$user->mfa_enabled) {
             return ['status' => 400, 'data' => ['error' => 'mfa is not in the required state']];
         }
@@ -182,10 +195,16 @@ class MfaService
         return ['status' => 200, 'data' => ['recovery_codes' => $codes]];
     }
 
-    public function createLoginChallenge(User $user): array
+    public function createLoginChallenge(User $user, ?string $method = null, bool $enroll = false): array
     {
         $token = JwtService::base64url(random_bytes(32));
         $challenge = new OneTimeToken();
+        $challenge->auth_method = $method ?? $user->source;
+        $extra = [];
+        if ($enroll) {
+            $extra['enrollment'] = $this->setup($user);
+            $challenge->enrollment_hash = hash('sha256', $user->mfa_secret);
+        }
         $challenge->user_id = $user->id;
         $challenge->purpose = OneTimeToken::PURPOSE_MFA_LOGIN;
         $challenge->token_hash = hash('sha256', $token);
@@ -194,7 +213,7 @@ class MfaService
             throw new \RuntimeException('failed to create MFA challenge');
         }
 
-        return ['mfa_required' => true, 'mfa_token' => $token];
+        return ['mfa_required' => true, 'mfa_token' => $token] + $extra;
     }
 
     public function verifyLoginChallenge(string $challengeToken, string $code): ?User
@@ -219,8 +238,9 @@ class MfaService
                 'ott.token_hash' => hash('sha256', $challengeToken),
                 'ott.used_at' => null,
                 'users.status' => User::STATUS_ACTIVE,
-                'users.mfa_enabled' => true,
             ])
+            ->andWhere('((users.mfa_enabled AND ott.enrollment_hash IS NULL)
+                OR (NOT users.mfa_enabled AND ott.enrollment_hash IS NOT NULL))')
             ->andWhere(['>', 'ott.expires_at', new Expression('now()')])
             ->one();
     }
@@ -230,7 +250,7 @@ class MfaService
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
             $challengeUser = $this->loginChallengeUser($challengeToken);
-            if (!$challengeUser || $challengeUser->id !== $user->id || !$this->verifyUserCode($user, $code)) {
+            if (!$user->mfa_enabled || !$challengeUser || $challengeUser->id !== $user->id || !$this->verifyUserCode($user, $code)) {
                 $transaction->rollBack();
                 return false;
             }
@@ -360,7 +380,7 @@ class MfaService
         }
     }
 
-    private function revokeCredentials(User $user): void
+    public function revokeCredentials(User $user): void
     {
         $userId = (string)$user->getPrimaryKey();
         $invalidBefore = ApplicationRuntime::db()->createCommand(

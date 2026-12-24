@@ -53,5 +53,5 @@
     return response.json();
   }
 
-  global.AdminApi = { headers, request, restoreSession };
+  global.AdminApi = { cookie, headers, request, restoreSession };
 }(window));

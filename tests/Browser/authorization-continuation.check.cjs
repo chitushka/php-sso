@@ -30,6 +30,14 @@ test('only a same-origin authorize request can resume after authentication', () 
   assert.deepEqual(signedIn.replacements, [target]);
 });
 
+test('overlapping login and startup refresh navigate only once', () => {
+  const target = '/oauth2/authorize?resume=' + 'A'.repeat(32);
+  const { receiver, replacements } = environment(target, { id: 'user' });
+  assert.equal(receiver.resumeAuthorization(), true);
+  assert.equal(receiver.resumeAuthorization(), true);
+  assert.deepEqual(replacements, [target]);
+});
+
 for (const target of [
   'https://evil.test/', '//evil.test/', '/\\evil.test', '/api/v1/auth/me', '/oauth2/authorize/../login?x=1',
   '/oauth2/authorize?client_id=app#fragment', '/oauth2/authorize?x=\r\nLocation:evil', '',

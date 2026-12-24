@@ -39,6 +39,9 @@ class BrokerController extends ApiController
         'authorize_url',
         'token_url',
         'userinfo_url',
+        'issuer',
+        'jwks_url',
+        'signing_alg',
         'scopes',
         'enabled',
         'created_at',
@@ -55,6 +58,9 @@ class BrokerController extends ApiController
         'authorize_url' => 'string',
         'token_url' => 'string',
         'userinfo_url' => 'string',
+        'issuer' => 'string',
+        'jwks_url' => 'string',
+        'signing_alg' => 'string',
         'scopes' => 'string',
         'enabled' => 'bool',
         'created_at' => 'time',
@@ -112,6 +118,19 @@ class BrokerController extends ApiController
             return Yii::$app->response->redirect('/login?broker_error=failed', 302);
         }
 
+        if (isset($result->data['challenge'])) {
+            $value = (new \app\services\CryptoService())->encrypt(json_encode([
+                'expires' => time() + 300, 'challenge' => $result->data['challenge'],
+            ], JSON_THROW_ON_ERROR));
+            Yii::$app->response->cookies->add(new \yii\web\Cookie([
+                'name' => 'broker_mfa', 'value' => $value, 'httpOnly' => true,
+                'secure' => Yii::$app->params['cookieSecure'], 'sameSite' => 'Lax',
+                'path' => '/api/v1/auth/mfa/pending', 'expire' => time() + 300,
+            ]));
+            $next = $result->data['continue'];
+            $next = strpos($next, '/login?continue=') === 0 ? $next . '&' : '/login?';
+            return Yii::$app->response->redirect($next . 'broker_mfa=1', 302);
+        }
         $this->metrics->event('provider', 'success');
 
         Yii::$app->response->cookies->add($result->metadata['cookie']);

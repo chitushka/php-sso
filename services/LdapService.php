@@ -90,7 +90,7 @@ class LdapService
             return null;
         }
 
-        $provider = LdapProvider::find()->where(['enabled' => true])->orderBy(['created_at' => SORT_ASC])->one();
+        $provider = LdapProvider::find()->where(['enabled' => true])->one();
         if (!$provider) {
             return null;
         }
@@ -141,8 +141,10 @@ class LdapService
             (string)$provider->display_name_attribute,
             (string)$provider->group_attribute,
             'dn',
-        ]);
-        if (!$search) {
+            'entryUUID',
+            'objectGUID',
+        ], 0, 2, (int)ApplicationRuntime::param('ldapNetworkTimeout', 5));
+        if (!$search || !@ldap_parse_result($conn, $search, $resultCode) || $resultCode !== 0) {
             return null;
         }
 
@@ -157,15 +159,33 @@ class LdapService
             return null;
         }
 
-        $user = $this->upsertLdapUser($provider, $entry, $userDn, $login);
-        if ($user === null) {
+        try {
+            return ApplicationRuntime::db()->transaction(function ($db) use ($provider, $entry, $userDn, $login) {
+                $guard = new AdminInvariantService();
+                $guard->lock();
+                $current = LdapProvider::findBySql(
+                    'SELECT * FROM ldap_providers WHERE id = :id AND enabled FOR SHARE',
+                    [':id' => $provider->id]
+                )->one();
+                if (!$current || $current->getAttributes() !== $provider->getAttributes()) {
+                    return null;
+                }
+                $user = $this->upsertLdapUser($provider, $entry, $userDn, $login);
+                if (!$user) {
+                    return null;
+                }
+                $admin = $guard->userIsActiveAdmin($user->id);
+                $groups = $this->attributeValues($entry, (string)$provider->group_attribute);
+                $this->syncMappedGroups($provider, $user, $groups);
+                if ($admin && !$guard->hasActiveAdmin()) {
+                    throw new \RuntimeException('last administrator');
+                }
+                AuditService::record($user->id, 'ldap_login_success', 'user', $user->id);
+                return $user;
+            });
+        } catch (\Throwable $exception) {
             return null;
         }
-
-        $this->syncMappedGroups($provider, $user, $this->attributeValues($entry, (string)$provider->group_attribute));
-        AuditService::record($user->id, 'ldap_login_success', 'user', $user->id);
-
-        return $user;
     }
 
     private function connect(LdapProvider $provider)
@@ -254,10 +274,29 @@ class LdapService
     {
         $username = $this->firstAttribute($entry, (string)$provider->username_attribute) ?: $login;
         $email = $this->firstAttribute($entry, (string)$provider->email_attribute) ?: $username . '@ldap.local';
-        $user = User::findOne(['ldap_provider_id' => $provider->id, 'ldap_dn' => $userDn]);
-        $existingByUsername = User::findOne(['username' => $username]);
-        if (!$user && $existingByUsername) {
-            $user = $existingByUsername;
+        $uuid = $this->firstAttribute($entry, 'entryUUID');
+        $guid = $this->firstAttribute($entry, 'objectGUID');
+        if (!preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD', $uuid)) {
+            if (strlen($guid) !== 16) {
+                return null;
+            }
+            $uuid = bin2hex($guid);
+        }
+        $subject = strtolower($uuid);
+        $user = User::findBySql(
+            'SELECT * FROM users WHERE ldap_provider_id = :provider AND ldap_subject = :subject FOR UPDATE',
+            [':provider' => $provider->id, ':subject' => $subject]
+        )->one();
+        if ($user && ($user->status !== User::STATUS_ACTIVE || $user->source !== User::SOURCE_LDAP)) {
+            return null;
+        }
+        $conflict = User::find()->where(['or', ['username' => $username], ['lower(email)' => strtolower($email)],
+            ['ldap_provider_id' => $provider->id, 'ldap_dn' => $userDn]]);
+        if ($user) {
+            $conflict->andWhere(['<>', 'id', $user->id]);
+        }
+        if ($conflict->exists()) {
+            return null;
         }
 
         if (!$user) {
@@ -268,12 +307,19 @@ class LdapService
             $user->email_verified = false;
         }
 
+        if ($user->email !== $email) {
+            $user->email_verified = false;
+        }
+        $user->username = $username;
+        $user->ldap_subject = $subject;
         $user->email = $email;
         $user->source = User::SOURCE_LDAP;
         $user->setAttribute('password_hash', null);
         $user->ldap_provider_id = $provider->id;
         $user->ldap_dn = $userDn;
-        $user->save(false);
+        if (!$user->save(false)) {
+            throw new \RuntimeException('LDAP provisioning failed');
+        }
 
         return $user;
     }

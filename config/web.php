@@ -156,6 +156,7 @@ return [
                 'PUT api/v1/auth/profile' => 'auth/update-profile',
                 'POST api/v1/auth/email/request' => 'auth/request-email-verification',
                 'POST api/v1/auth/email/verify' => 'auth/verify-email',
+                'GET api/v1/auth/mfa/pending' => 'auth/pending-mfa',
                 'POST api/v1/auth/mfa/verify' => 'auth/verify-mfa',
                 'POST api/v1/auth/mfa/enroll' => 'auth/mfa-setup',
                 'POST api/v1/auth/mfa/activate' => 'auth/mfa-enable',

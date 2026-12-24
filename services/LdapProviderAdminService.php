@@ -46,6 +46,14 @@ final class LdapProviderAdminService
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
             $this->fillProvider($provider, $body, false);
+            if ($provider->enabled) {
+                ApplicationRuntime::db()->createCommand('SELECT pg_advisory_xact_lock(1397968723)')->queryScalar();
+                $active = LdapProvider::findOne(['enabled' => true]);
+                if ($active && $active->id !== $provider->id) {
+                    $transaction->rollBack();
+                    return $this->failure('directory_conflict', 'another directory is active', 409);
+                }
+            }
             if (!$provider->save()) {
                 $transaction->rollBack();
                 return $this->failure('provider_create_failed', 'failed to create provider', 500);
@@ -77,6 +85,14 @@ final class LdapProviderAdminService
         try {
             $this->fillProvider($provider, $body, true);
             $provider->updated_at = new Expression('now()');
+            if ($provider->enabled) {
+                ApplicationRuntime::db()->createCommand('SELECT pg_advisory_xact_lock(1397968723)')->queryScalar();
+                $active = LdapProvider::findOne(['enabled' => true]);
+                if ($active && $active->id !== $provider->id) {
+                    $transaction->rollBack();
+                    return $this->failure('directory_conflict', 'another directory is active', 409);
+                }
+            }
             if (!$provider->save()) {
                 $transaction->rollBack();
                 return $this->failure('provider_update_failed', 'failed to update provider', 500);

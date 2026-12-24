@@ -13,6 +13,10 @@ final class IdentityProviderPolicyTest extends TestCase
         $provider = new PolicyIdentityProvider();
         $provider->type = IdentityProvider::TYPE_OIDC;
         $provider->enabled = true;
+        $provider->issuer = 'https://idp.example.test';
+        $provider->jwks_url = 'https://idp.example.test/jwks';
+        $provider->scopes = 'openid';
+        $provider->signing_alg = 'RS256';
         $provider->authorize_url = 'https://idp.example.test/authorize#login';
         $provider->token_url = 'https://idp.example.test/token';
         $provider->userinfo_url = 'https://idp.example.test/userinfo';
@@ -42,6 +46,6 @@ final class PolicyIdentityProvider extends IdentityProvider
 {
     public function attributes(): array
     {
-        return ['type', 'enabled', 'authorize_url', 'token_url', 'userinfo_url'];
+        return ['type', 'enabled', 'authorize_url', 'token_url', 'userinfo_url', 'issuer', 'jwks_url', 'scopes', 'signing_alg'];
     }
 }

@@ -94,7 +94,7 @@ final class IdentityProviderAdminService
             return $this->failure('invalid_provider', 'code and client_id are required', 400);
         }
 
-        foreach (['name', 'type', 'client_id', 'authorize_url', 'token_url', 'userinfo_url', 'scopes'] as $field) {
+        foreach (['name', 'type', 'client_id', 'authorize_url', 'token_url', 'userinfo_url', 'issuer', 'jwks_url', 'signing_alg', 'scopes'] as $field) {
             if (array_key_exists($field, $body)) {
                 $provider->$field = (string)$body[$field];
             }
@@ -118,6 +118,13 @@ final class IdentityProviderAdminService
                 'authorize_url, token_url and userinfo_url are required for type oidc',
                 400
             );
+        }
+        if ($isNewRecord) {
+            $provider->signing_alg = $body['signing_alg'] ?? 'RS256';
+            $provider->scopes = $body['scopes'] ?? 'openid profile email';
+        }
+        if (!$isNewRecord && $provider->getOldAttribute('issuer') && $provider->isAttributeChanged('issuer')) {
+            return $this->failure('invalid_provider', 'issuer is immutable', 400);
         }
         if (!$this->policy->endpointsAreSafe($provider)) {
             return $this->failure(

@@ -992,7 +992,7 @@ try {
         'code_challenge' => $preflightChallenge,
         'code_challenge_method' => 'S256',
     ]);
-    $loginRequired = httpRequest('GET', $loginRequiredUrl, ['headers' => ['Accept: application/json']]);
+    $loginRequired = httpRequest('GET', $loginRequiredUrl . '&prompt=none', ['headers' => ['Accept: application/json']]);
     assertTrue($loginRequired['status'] >= 300 && $loginRequired['status'] < 400, 'authorize without SSO session must redirect');
     $loginRequiredParts = parse_url($loginRequired['location']);
     parse_str($loginRequiredParts['query'] ?? '', $loginRequiredQuery);
@@ -1337,7 +1337,7 @@ try {
         'code_challenge' => $challenge,
         'code_challenge_method' => 'S256',
     ]);
-    $consentRequired = httpRequest('GET', $consentAuthorizeUrl, ['cookies' => $sessionCookie]);
+    $consentRequired = httpRequest('GET', $consentAuthorizeUrl . '&prompt=none', ['cookies' => $sessionCookie]);
     assertTrue($consentRequired['status'] >= 300 && $consentRequired['status'] < 400, 'client without consent must redirect');
     $consentRequiredParts = parse_url($consentRequired['location']);
     parse_str($consentRequiredParts['query'] ?? '', $consentRequiredQuery);
@@ -2503,6 +2503,8 @@ try {
         'client_secret' => 'secret',
         'authorize_url' => 'https://idp.example.test/authorize',
         'token_url' => 'https://idp.example.test/token',
+        'issuer' => 'https://idp.example.test',
+        'jwks_url' => 'https://idp.example.test/jwks',
         'userinfo_url' => 'https://idp.example.test/userinfo',
     ];
     $adminContract->validateRequest(
@@ -2620,6 +2622,8 @@ try {
         'client_secret' => 'secret',
         'authorize_url' => 'https://idp.example.test/authorize',
         'token_url' => 'https://idp.example.test/token',
+        'issuer' => 'https://idp.example.test',
+        'jwks_url' => 'https://idp.example.test/jwks',
         'userinfo_url' => 'https://idp.example.test/userinfo',
     ], $adminToken);
     assertTrue($duplicateIdentityProvider['status'] === 409, 'duplicate identity provider code must return 409');

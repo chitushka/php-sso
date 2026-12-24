@@ -75,12 +75,19 @@ class AuthService
             return $this->failure('invalid_credentials', 'invalid credentials', 401);
         }
 
-        if ($user->mfa_enabled) {
-            return ServiceResult::success($this->mfa->createLoginChallenge($user));
+        $result = $this->finishLogin($user, $request, $user->source);
+        if (isset($result->metadata['cookie'])) {
+            $this->resetFailures($login, $ip);
         }
+        return $result;
+    }
 
-        $this->resetFailures($login, $ip);
-        return $this->issueLogin($user, $request);
+    private function finishLogin(User $user, Request $request, string $method): ServiceResult
+    {
+        if ($this->mfa->required($user)) {
+            return ServiceResult::success($this->mfa->createLoginChallenge($user, $method, !$user->mfa_enabled));
+        }
+        return $this->issueLogin($user, $request, $method, false);
     }
 
     public function verifyMfaLogin(array $body, Request $request): ServiceResult
@@ -98,22 +105,46 @@ class AuthService
             return $this->failure('login_rate_limited', 'too many failed attempts, try again later', 429);
         }
 
-        if (!$mfa->completeLoginChallenge($mfaToken, $user, (string)($body['code'] ?? ''))) {
+        $challenge = \app\models\OneTimeToken::findOne([
+            'token_hash' => hash('sha256', $mfaToken), 'purpose' => 'mfa_login', 'user_id' => $user->id,
+        ]);
+        if (!$challenge) {
+            return $this->failure('invalid_mfa_token', 'invalid mfa token', 401);
+        }
+        $code = (string)($body['code'] ?? '');
+        $extra = [];
+        if (!$user->mfa_enabled) {
+            if ($challenge->enrollment_hash !== hash('sha256', (string)$user->mfa_secret)) {
+                return $this->failure('invalid_mfa_token', 'invalid mfa token', 401);
+            }
+            $secret = (new CryptoService())->decrypt($user->mfa_secret);
+            $enabled = $mfa->enable($user, $secret, $code);
+            if ($enabled['status'] !== 200) {
+                $this->registerLoginFailure($login, $ip);
+                return $this->failure('invalid_mfa_code', 'invalid code', 401);
+            }
+            $extra['recovery_codes'] = $enabled['data']['recovery_codes'];
+        } elseif (!$mfa->completeLoginChallenge($mfaToken, $user, $code)) {
             $this->registerLoginFailure($login, $ip);
             return $this->failure('invalid_mfa_code', 'invalid code', 401);
         }
 
         $this->resetFailures($login, $ip);
-        return $this->issueLogin($user, $request);
+        $loginResult = $this->issueLogin($user, $request, $challenge->auth_method ?? $user->source, true);
+        return $loginResult->isSuccess()
+            ? ServiceResult::success($loginResult->data + $extra, 200, $loginResult->metadata)
+            : $loginResult;
     }
 
-    private function issueLogin(User $user, Request $request): ServiceResult
+    private function issueLogin(User $user, Request $request, string $method, bool $verified): ServiceResult
     {
         $sessionToken = $this->randomToken();
         $csrfToken = $this->randomToken();
         $now = $this->clock->now()->getTimestamp();
         $sessionExpiresAt = $now + (int)ApplicationRuntime::param('sessionTtl');
         $session = new Session();
+        $session->auth_method = $method;
+        $session->mfa_verified = $verified;
         $session->user_id = $user->id;
         $session->token_hash = hash('sha256', $sessionToken);
         $session->ip = $request->userIP;
@@ -121,6 +152,17 @@ class AuthService
         $session->expires_at = gmdate('Y-m-d H:i:sP', $sessionExpiresAt);
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            $current = User::findBySql('SELECT * FROM users WHERE id = :id FOR UPDATE', [':id' => $user->id])->one();
+            if (
+                !$current || $current->status !== User::STATUS_ACTIVE
+                || $current->tokens_invalid_before !== $user->tokens_invalid_before
+                || $current->password_hash !== $user->password_hash
+                || ($this->mfa->required($current) && !$verified)
+                || ($verified && (!$current->mfa_enabled || $current->mfa_secret !== $user->mfa_secret))
+            ) {
+                $transaction->rollBack();
+                return $this->failure('login_changed', 'authentication changed', 401);
+            }
             if (!$session->save(false)) {
                 throw new \RuntimeException('failed to persist session');
             }
@@ -139,7 +181,7 @@ class AuthService
             $issuedAt = max($issuedAt, strtotime((string)$user->tokens_invalid_before) + 1);
         }
 
-        $jwt = $this->issueAccessToken($user, $issuedAt, $now);
+        $jwt = $this->issueAccessToken($user, $issuedAt, $now, $verified);
 
         return ServiceResult::success([
             'access_token' => $jwt,
@@ -174,11 +216,15 @@ class AuthService
 
     public function issueFederatedLogin(User $user, Request $request): ServiceResult
     {
-        return $this->issueLogin($user, $request);
+        return $this->finishLogin($user, $request, 'federated');
     }
 
-    public function issueAccessToken(User $user, ?int $issuedAt = null, ?int $authTime = null): string
-    {
+    public function issueAccessToken(
+        User $user,
+        ?int $issuedAt = null,
+        ?int $authTime = null,
+        bool $verified = false
+    ): string {
         $issuedAt = $issuedAt ?? $this->clock->now()->getTimestamp();
         if ($user->tokens_invalid_before) {
             $issuedAt = max($issuedAt, strtotime((string)$user->tokens_invalid_before) + 1);
@@ -192,6 +238,7 @@ class AuthService
             'email' => $user->email,
             'source' => $user->source,
             'auth_time' => $authTime ?? $issuedAt,
+            'mfa_verified' => $verified,
         ], null, $issuedAt);
     }
 
@@ -248,7 +295,7 @@ class AuthService
         if (!$user) {
             return ['user' => null, 'claims' => null, 'error' => 'invalid token'];
         }
-        if ($user->status !== User::STATUS_ACTIVE) {
+        if ($user->status !== User::STATUS_ACTIVE || ($this->mfa->required($user) && empty($claims['mfa_verified']))) {
             return ['user' => null, 'claims' => null, 'error' => 'account is not active'];
         }
 
@@ -338,8 +385,14 @@ class AuthService
         }
         $user = User::findOne(['id' => $session->user_id, 'status' => User::STATUS_ACTIVE]);
 
+        if ($user && $this->mfa->required($user) && !$session->mfa_verified) {
+            return null;
+        }
         return $user ? [
             'user' => $user,
+            'created_at' => $session->created_at,
+            'auth_method' => $session->auth_method ?? $user->source,
+            'mfa_verified' => (bool)$session->mfa_verified,
             'auth_time' => strtotime((string)$session->getAttribute('created_at')),
         ] : null;
     }

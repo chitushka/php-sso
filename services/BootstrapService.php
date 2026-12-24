@@ -11,10 +11,27 @@ class BootstrapService
 
     public function status(): array
     {
-        return ['initialized' => User::find()->exists()];
+        $initialized = ApplicationRuntime::db()->createCommand('SELECT EXISTS (SELECT FROM installation)')->queryScalar();
+        return ['initialized' => (bool)$initialized];
     }
 
     public function createAdmin(array $body): array
+    {
+        if (ApplicationRuntime::param('environment') === 'prod') {
+            return ['status' => 403, 'data' => ['error' => 'operator CLI required']];
+        }
+        return $this->initialize($body);
+    }
+
+    public function initializeFromConsole(array $body): array
+    {
+        if (!(\Yii::$app instanceof \yii\console\Application)) {
+            throw new \LogicException('console required');
+        }
+        return $this->initialize($body);
+    }
+
+    private function initialize(array $body): array
     {
         $username = (string)($body['username'] ?? '');
         $email = (string)($body['email'] ?? '');
@@ -34,7 +51,7 @@ class BootstrapService
                 'SELECT pg_advisory_xact_lock(:lock_id)',
                 [':lock_id' => self::BOOTSTRAP_LOCK]
             )->queryScalar();
-            if (User::find()->exists()) {
+            if ($this->status()['initialized']) {
                 $transaction->rollBack();
                 return ['status' => 409, 'data' => ['error' => 'system already initialized']];
             }
@@ -67,7 +84,7 @@ class BootstrapService
             if ($transaction->isActive) {
                 $transaction->rollBack();
             }
-            AuditService::record(null, 'bootstrap_failed', 'user', $username, true);
+            \Yii::warning('bootstrap failed', 'bootstrap');
             return ['status' => 500, 'data' => ['error' => 'failed to initialize system']];
         }
 

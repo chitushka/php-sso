@@ -2,6 +2,11 @@
 
 namespace app\models;
 
+/**
+ * @property string|null $auth_method
+ * @property bool $mfa_verified
+ * @property int|null $auth_time
+ */
 class OAuthAuthorizationCode extends ValidatedActiveRecord
 {
     public static function tableName(): string

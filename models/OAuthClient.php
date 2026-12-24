@@ -5,6 +5,9 @@ namespace app\models;
 use app\components\Rfc3339;
 use yii\db\ArrayExpression;
 
+/**
+ * @property string $client_id
+ */
 class OAuthClient extends ValidatedActiveRecord
 {
     public const TYPE_CONFIDENTIAL = 'confidential';

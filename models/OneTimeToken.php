@@ -2,6 +2,10 @@
 
 namespace app\models;
 
+/**
+ * @property string|null $auth_method
+ * @property string|null $enrollment_hash
+ */
 class OneTimeToken extends ValidatedActiveRecord
 {
     public const PURPOSE_MFA_LOGIN = 'mfa_login';

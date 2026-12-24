@@ -1,6 +1,9 @@
 <?php
 
-$root = dirname(__DIR__, 2);
+$root = $argv[1] ?? dirname(__DIR__, 2);
+if (!is_dir($root)) {
+    exit(1);
+}
 $patterns = [
     '/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----\R[A-Za-z0-9+\/=]{40,}/',
     '/\bAKIA[0-9A-Z]{16}\b/',
@@ -14,14 +17,14 @@ $violations = [];
 foreach ($iterator as $file) {
     $path = str_replace('\\', '/', $file->getPathname());
     if (!$file->isFile()
-        || preg_match('~/(?:\.git|vendor|runtime|tests/Fixtures)/~', $path)
-        || preg_match('~/(?:\.env|\.env\..+)$~', $path)
+        || preg_match('~/(?:\.git|vendor|node_modules)/~', $path)
+        || $file->isLink()
         || preg_match('/\.(?:png|ico|lock)$/', $path)) {
         continue;
     }
     $contents = file_get_contents($path);
     if ($contents === false) {
-        continue;
+        exit(1);
     }
     foreach ($patterns as $pattern) {
         if (preg_match($pattern, $contents)) {

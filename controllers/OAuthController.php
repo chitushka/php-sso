@@ -188,6 +188,9 @@ class OAuthController extends ApiController
     public function actionAuthorize()
     {
         $result = $this->oauth->authorize(Yii::$app->request);
+        if (isset($result->metadata['binding'])) {
+            Yii::$app->response->cookies->add($result->metadata['binding']);
+        }
 
         if (!$result->isSuccess()) {
             return $this->oauthError($result->status, $result->error->code, $result->error->message);

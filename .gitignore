@@ -38,3 +38,37 @@ tests/_support/_generated
 
 # environment
 /.env
+**/.env
+**/.env.*
+!.env.example
+!.env.development.example
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.crt
+**/*.der
+**/*.dump
+**/*.sql
+!docker/postgres/*.sql
+**/*.bak
+**/*.tar*
+**/*.zip
+**/*.gz
+**/*.log
+**/id_rsa*
+**/id_ed25519*
+**/credentials*
+**/auth.json
+**/.npmrc
+**/.ssh
+**/.aws
+**/secrets
+**/backups
+**/artifacts
+**/node_modules
+**/.cache
+**/coverage
+**/.phpunit.result.cache
+**/composer.phar

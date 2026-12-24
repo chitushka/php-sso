@@ -1,0 +1,71 @@
+x-runtime: &runtime
+  SSO_ENV: prod
+  SSO_DATABASE_URL: ""
+  SSO_DATABASE_URL_FILE: /run/secrets/database-url
+  SSO_JWT_SECRET_FILE: /run/secrets/jwt-secret
+  SSO_ENCRYPTION_KEY_FILE: /run/secrets/encryption-key
+
+services:
+  postgres:
+    environment: !override
+      POSTGRES_DB: sso
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [postgres-password]
+    volumes:
+      - ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/database-tls:/tls:ro
+      - ./docker/postgres:/operator:ro
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/tls/server.crt", "-c", "ssl_key_file=/tls/server.key", "-c", "hba_file=/operator/pg_hba.conf"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "sso"]
+  https-proxy:
+    volumes:
+      - ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/https-tls:/tls:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t && kill -0 1"]
+  app:
+    environment: *runtime
+    secrets:
+      - jwt-secret
+      - encryption-key
+      - postgres-ca
+      - ldap-ca
+      - source: runtime-url
+        target: database-url
+  migrate:
+    environment: *runtime
+    secrets:
+      - jwt-secret
+      - encryption-key
+      - postgres-ca
+      - ldap-ca
+      - source: migrator-url
+        target: database-url
+  cleanup-scheduler:
+    environment: *runtime
+    secrets:
+      - jwt-secret
+      - encryption-key
+      - postgres-ca
+      - ldap-ca
+      - source: cleanup-url
+        target: database-url
+
+secrets:
+  postgres-password:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/postgres-password
+  jwt-secret:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/jwt-secret
+  encryption-key:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/encryption-key
+  runtime-url:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/runtime-url
+  migrator-url:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/migrator-url
+  cleanup-url:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/cleanup-url
+  postgres-ca:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/postgres-ca.pem
+  ldap-ca:
+    file: ${SSO_SECRET_DIR:?set SSO_SECRET_DIR}/ldap-ca.pem

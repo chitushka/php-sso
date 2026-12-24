@@ -222,7 +222,7 @@ if (($login['json']['mfa_required'] ?? false) === true) {
 deploymentAssert(is_string($login['json']['access_token'] ?? null), 'login did not return access_token');
 deploymentAssert(is_string($login['cookies']['sso_session'] ?? null), 'login did not set sso_session');
 $accessToken = $login['json']['access_token'];
-$sessionCookie = ['sso_session' => $login['cookies']['sso_session']];
+$sessionCookie = $login['cookies'];
 
 $me = deploymentRequest('GET', $baseUrl . '/api/v1/auth/me', $tlsInsecure, [
     'headers' => ['Authorization: Bearer ' . $accessToken, 'Accept: application/json'],
@@ -242,12 +242,14 @@ $authorizeUrl = $authorizationEndpoint . '?' . http_build_query([
     'redirect_uri' => $redirectUri,
     'scope' => $scope,
     'state' => $state,
+    'prompt' => 'none',
     'nonce' => $nonce,
     'code_challenge' => $challenge,
     'code_challenge_method' => 'S256',
 ]);
 $authorize = deploymentRequest('GET', $authorizeUrl, $tlsInsecure, ['cookies' => $sessionCookie]);
-if ($authorize['status'] === 403 && ($authorize['json']['error'] ?? '') === 'consent_required') {
+parse_str((string)parse_url($authorize['location'] ?? '', PHP_URL_QUERY), $authorizationQuery);
+if (($authorizationQuery['error'] ?? '') === 'consent_required') {
     deploymentAssert(
         $grantConsent,
         'OAuth consent is required; pre-grant it or set SSO_DEPLOYMENT_SMOKE_GRANT_CONSENT=true'
@@ -257,7 +259,7 @@ if ($authorize['status'] === 403 && ($authorize['json']['error'] ?? '') === 'con
         $baseUrl . '/oauth2/consent',
         $tlsInsecure,
         ['client_id' => $clientId, 'scope' => $scope],
-        [],
+        ['X-CSRF-Token: ' . $sessionCookie['sso_csrf']],
         $sessionCookie
     );
     deploymentAssert($consent['status'] === 200, 'OAuth consent grant must return HTTP 200');

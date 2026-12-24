@@ -55,7 +55,7 @@ Auth, OAuth/OIDC, broker, LDAP test и новые изменяющие use cases
 
 Исходящие HTTP-запросы проходят allowlist, DNS/IP validation, запрет private/link-local targets, redirect revalidation, connect/read timeouts и ограничение размера ответа. LDAP требует разрешённый host и TLS с проверяемым CA; небезопасный режим допустим только вне production. SMTP использует проверяемый TLS, если не выбран явно локальный development transport.
 
-Federation broker поддерживает единственный тип внешнего provider — `oidc`; административный контракт требует явные `authorize_url`, `token_url` и `userinfo_url` и не подставляет provider-specific presets. `IdentityProviderPolicy` централизованно проверяет все три endpoint перед сохранением и непосредственно перед broker flow, используя общую outbound HTTP/SSRF-защиту. Проверка зарегистрированных OAuth redirect URI и разрешённой для public clients вариации loopback-порта сосредоточена в `OAuthRedirectPolicy` и одинаково применяется при администрировании клиента и authorization flow.
+Federation broker поддерживает единственный тип внешнего provider — `oidc`; административный контракт требует явные `issuer`, `jwks_url`, `authorize_url`, `token_url` и `userinfo_url` и не подставляет provider-specific presets. `IdentityProviderPolicy` централизованно проверяет все адреса перед сохранением и непосредственно перед broker flow, используя общую outbound HTTP/SSRF-защиту. Проверка зарегистрированных OAuth redirect URI и разрешённой для public clients вариации loopback-порта сосредоточена в `OAuthRedirectPolicy` и одинаково применяется при администрировании клиента и authorization flow.
 
 ## Данные, секреты и транзакции
 
@@ -109,13 +109,23 @@ Authorization Code требует PKCE S256, state и точного совпа�
 
 Authorization codes и refresh tokens одноразовые. Повторное использование refresh token отзывает его семейство. ID Token подписывается активным RS256 key с `kid`, issuer/audience/time/nonce проверяются на границах; ID Token из refresh grant не содержит `nonce`. Introspection активного access token возвращает стандартные `exp` и `iat`, но не раскрывает внутренние JWT-only claims. Consent привязан к user, client и scopes; расширение scopes требует нового подтверждения.
 
-Federation broker сохраняет только SHA-256 хеш подписанного `state` и хеш отдельного browser-context token. Контекст передаётся в `HttpOnly`, `SameSite=Lax` cookie с областью `/oauth2/broker`; callback атомарно помечает запись использованной до обмена authorization code. Поэтому `state` нельзя перенести в другой браузер или повторно применить, а два конкурентных callback не могут оба обратиться к провайдеру. Error callback также потребляет `state`; истёкшие записи удаляются общим cleanup.
+Federation broker сохраняет nonce, зашифрованный PKCE verifier, отпечаток конфигурации, SHA-256 хеш подписанного `state` и хеш отдельного browser-context token. Контекст передаётся в `HttpOnly`, `SameSite=Lax` cookie с областью `/oauth2/broker`; callback атомарно помечает запись использованной до обмена authorization code. Поэтому `state` нельзя перенести в другой браузер или повторно применить, а два конкурентных callback не могут оба обратиться к провайдеру. Error callback также потребляет `state`; истёкшие записи удаляются общим cleanup.
 
 Пользователь просматривает и отзывает собственные активные consent. Администратор с отдельными permissions может просматривать federated identity links пользователя и отвязывать их; последний способ входа federated-only пользователя удалить нельзя. Принудительная ротация signing key атомарно переводит прежний active key в `retiring`, сохраняет его в JWKS на grace period, создаёт новый encrypted active key и записывает audit event.
 
+### Контекст входа и продолжение авторизации
+
+Для broker доверие задаётся статическими HTTPS-адресами. Автоматический Discovery не используется. Разрешён только RS256 с уникальным kid, RSA 2048–8192 бит и e=65537. JWKS загружается через OutboundHttpService, кешируется на 300 секунд и перечитывается при неизвестном kid. Обязательны совпадение issuer, единственная аудитория клиента, корректный azp при наличии, iat, exp, проверка nbf и at_hash при наличии, nonce и совпадение sub с UserInfo. При смене конфигурации вход начинается заново. Доверия к внешним acr/amr нет.
+
+Local, LDAP и federation проходят общую проверку MFA. До проверки фактора полноценной сессии нет. При обязательной регистрации ответ challenge дополнен enrollment с secret и otpauth_url. После подтверждения через /api/v1/auth/mfa/verify возвращаются recovery_codes. Федеративный вход передаёт ограниченный контекст через зашифрованную HttpOnly cookie и GET /api/v1/auth/mfa/pending. Срок challenge пять минут. При смене роли сессия или bearer без требуемого MFA отклоняется. Обычный сброс пароля сохраняет фактор.
+
+Время начала SSO-сессии задаёт auth_time. Метод входа и признак проверенного MFA сохраняются в сессии, коде и семье refresh. Для /oauth2/authorize поддерживаются prompt=none, login, consent, login consent и max_age в секундах. Несовместимые значения дают invalid_request. При none сервер возвращает login_required или consent_required без UI. Интерактивный шаг хранится в pending_authorizations пять минут, для каждой вкладки используется свой одноразовый resume и отдельная HttpOnly cookie. Принудительный вход требует новую сессию. Подтверждение согласия проходит с CSRF, отмена возвращает access_denied. Перед выдачей кода повторно проверяются клиент, redirect, scopes, nonce и PKCE.
+
+Активен максимум один LDAP-каталог. Ключ пользователя состоит из идентификатора каталога и entryUUID либо objectGUID. Изменение DN, логина или почты обновляет ту же запись, при смене почты снимается подтверждение. Коллизия или перенос в другой каталог требуют операторского решения. Проверка актуальности каталога, блокировка пользователя, синхронизация LDAP-групп и обязательный аудит выполняются одной транзакцией с контролем последнего администратора. Ручные назначения сохраняются.
+
 ## RBAC и аудит
 
-Эффективные permissions складываются из прямых ролей и ролей групп. Bearer API дополнительно ограничен scopes. Bootstrap доступен только пока не существует пользователь с эффективным admin-доступом.
+Эффективные permissions складываются из прямых ролей и ролей групп. Bearer API дополнительно ограничен scopes. В production HTTP bootstrap возвращает 403, status сообщает operator_only. Только консольный оператор может создать первого администратора. Первая вставка пользователя навсегда устанавливает маркер installation в той же транзакции. Блокировка и удаление пользователей его не снимают. Инициализацию сериализует advisory lock, восстановление доступа проходит через отдельные операторские команды с аудитом.
 
 Операции, способные оставить систему без активного администратора, сериализуются PostgreSQL advisory transaction lock и отклоняются с HTTP 409. Permissions встроенной admin-роли нельзя удалить.
 

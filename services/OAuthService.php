@@ -66,6 +66,22 @@ class OAuthService
 
     public function authorize(Request $request): ServiceResult
     {
+        $interaction = new AuthorizationInteraction();
+        $pending = null;
+        $cancel = false;
+        if ($request->get('resume') !== null) {
+            $pending = $interaction->read($request, true);
+            if (!$pending) {
+                return $this->oauthFail(400, 'invalid_request', 'invalid or expired continuation');
+            }
+            $cancel = $request->get('cancel') === '1';
+            $request->setQueryParams($pending['params']);
+        }
+        foreach ($request->getQueryParams() as $value) {
+            if (!is_scalar($value)) {
+                return $this->oauthFail(400, 'invalid_request', 'invalid parameter');
+            }
+        }
         $client = OAuthClient::findOne(['client_id' => $request->get('client_id'), 'enabled' => true]);
         if (!$client) {
             return $this->oauthFail(400, 'invalid_request', 'client is invalid');
@@ -120,23 +136,45 @@ class OAuthService
             );
         }
 
-        $user = $this->auth->userBySession($request->cookies->getValue('sso_session', ''));
-        if (!$user) {
-            return $this->authorizeRedirectError(
-                $redirectUri,
-                $state,
-                'login_required',
-                'no active session, authenticate first'
-            );
+        $prompt = $request->get('prompt');
+        $prompts = $prompt === null ? [] : explode(' ', (string)$prompt);
+        $age = $request->get('max_age');
+        if (
+            array_diff($prompts, ['none', 'login', 'consent']) || count(array_unique($prompts)) !== count($prompts)
+            || (in_array('none', $prompts, true) && count($prompts) > 1)
+            || ($age !== null && !preg_match('/^[0-9]{1,10}$/D', (string)$age))
+        ) {
+            return $this->authorizeRedirectError($redirectUri, $state, 'invalid_request', 'invalid prompt or max_age');
         }
-
-        if (!$client->skip_consent && !$this->hasConsent($user->id, $client->client_id, $scope)) {
-            return $this->authorizeRedirectError(
-                $redirectUri,
-                $state,
-                'consent_required',
-                'user consent is required for the requested scopes'
-            );
+        if ($cancel) {
+            return $this->authorizeRedirectError($redirectUri, $state, 'access_denied', 'request cancelled');
+        }
+        $auth = $this->auth->sessionAuthentication($request->cookies->getValue('sso_session', ''));
+        $silent = in_array('none', $prompts, true);
+        $fresh = $pending && ($pending['step'] === 'consent'
+            || ($auth && $auth['created_at'] >= $pending['created_at']));
+        if (
+            !$auth || (!$fresh && (in_array('login', $prompts, true) || ($age !== null && (int)$age === 0)))
+            || ($age !== null && (int)$age > 0 && time() - $auth['auth_time'] > (int)$age)
+        ) {
+            return $silent
+                ? $this->authorizeRedirectError($redirectUri, $state, 'login_required', 'authentication required')
+                : $interaction->begin($request, 'login');
+        }
+        $user = $auth['user'];
+        $forced = in_array('consent', $prompts, true);
+        $confirmed = $pending && $pending['step'] === 'consent' && ApplicationRuntime::db()->createCommand(
+            'SELECT EXISTS (SELECT FROM user_consents WHERE user_id = :user AND client_id = :client
+                AND updated_at >= :started)',
+            [':user' => $user->id, ':client' => $client->client_id, ':started' => $pending['created_at']]
+        )->queryScalar();
+        if (
+            ($forced && !$confirmed)
+            || (($forced || !$client->skip_consent) && !$this->hasConsent($user->id, $client->client_id, $scope))
+        ) {
+            return $silent
+                ? $this->authorizeRedirectError($redirectUri, $state, 'consent_required', 'consent required')
+                : $interaction->begin($request, 'consent');
         }
 
         $code = $this->auth->randomToken(32);
@@ -147,6 +185,9 @@ class OAuthService
         }
 
         $model = new OAuthAuthorizationCode();
+        $model->auth_time = $auth['auth_time'];
+        $model->auth_method = $auth['auth_method'];
+        $model->mfa_verified = $auth['mfa_verified'];
         $model->code_hash = hash('sha256', $code);
         $model->client_id = $client->client_id;
         $model->user_id = $user->id;
@@ -299,6 +340,13 @@ class OAuthService
 
     public function consentInfo(Request $request): ServiceResult
     {
+        if ($request->get('resume') !== null) {
+            $pending = (new AuthorizationInteraction())->read($request, false);
+            if (!$pending || $pending['step'] !== 'consent') {
+                return $this->oauthFail(400, 'invalid_request', 'invalid continuation');
+            }
+            $request->setQueryParams($pending['params']);
+        }
         $user = $this->auth->userBySession($request->cookies->getValue('sso_session', ''));
         if (!$user) {
             return $this->oauthFail(401, 'login_required', 'no active session');
@@ -579,14 +627,14 @@ class OAuthService
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
             $code = ApplicationRuntime::db()->createCommand(
-                'SELECT id, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, created_at
+                'SELECT id, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, auth_time, auth_method, mfa_verified
                  FROM oauth_authorization_codes
                  WHERE code_hash = :code_hash AND used_at IS NULL AND expires_at > now()
                  FOR UPDATE',
                 [':code_hash' => hash('sha256', (string)$request->post('code'))]
             )->queryOne();
             if (
-                !$code || $code['client_id'] !== $client->client_id || $code['redirect_uri'] !== $request->post('redirect_uri')
+                !$code || $code['auth_time'] === null || $code['client_id'] !== $client->client_id || $code['redirect_uri'] !== $request->post('redirect_uri')
                 || !$this->verifyPkce($code, (string)$request->post('code_verifier', ''))
             ) {
                 $transaction->rollBack();
@@ -606,7 +654,9 @@ class OAuthService
                 (string)$code['scope'],
                 (string)$code['nonce'],
                 null,
-                strtotime((string)$code['created_at'])
+                (int)$code['auth_time'],
+                (string)$code['auth_method'],
+                (bool)$code['mfa_verified']
             );
             $transaction->commit();
             return $result;
@@ -683,7 +733,9 @@ class OAuthService
                 $old->scope,
                 '',
                 (string)$old->family_id,
-                $old->auth_time === null ? strtotime((string)$old->created_at) : (int)$old->auth_time
+                $old->auth_time === null ? strtotime((string)$old->created_at) : (int)$old->auth_time,
+                (string)$old->auth_method,
+                (bool)$old->mfa_verified
             );
             $transaction->commit();
             return $result;
@@ -738,14 +790,20 @@ class OAuthService
         string $scope,
         string $nonce,
         ?string $familyId,
-        int $authTime
+        int $authTime,
+        string $method,
+        bool $verified
     ): ServiceResult {
-        $user = User::findOne(['id' => $userId]);
+        $user = User::findOne(['id' => $userId, 'status' => User::STATUS_ACTIVE]);
+        if (!$user || ((new MfaService())->required($user) && !$verified)) {
+            return $this->oauthFail(400, 'invalid_grant', 'grant is invalid, expired or revoked');
+        }
         $claims = [
             'iss' => ApplicationRuntime::param('issuer'),
             'client_id' => $client->client_id,
             'aud' => ApplicationRuntime::param('apiAudience'),
             'purpose' => JwtService::PURPOSE_OAUTH_USER,
+            'mfa_verified' => $verified,
             'username' => $user ? $user->username : '',
             'email' => $user ? $user->email : '',
             'source' => $user ? $user->source : '',
@@ -762,6 +820,8 @@ class OAuthService
         $rt->user_id = $userId;
         $rt->client_id = $client->client_id;
         $rt->scope = $scope;
+        $rt->auth_method = $method;
+        $rt->mfa_verified = $verified;
         $rt->auth_time = $authTime;
         $rt->expires_at = gmdate('Y-m-d H:i:sP', time() + (int)ApplicationRuntime::param('refreshTokenTtl'));
         if (!$rt->save(false)) {

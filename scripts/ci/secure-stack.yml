@@ -1,0 +1,75 @@
+x-env: &env
+  SSO_ENV: test
+  SSO_DATABASE_URL_FILE: /trust/runtime
+  SSO_JWT_SECRET_FILE: /trust/jwt
+  SSO_ENCRYPTION_KEY_FILE: /trust/encryption
+  SSO_ISSUER: https://https-proxy:8443
+  SSO_DEPLOYMENT_EXPECTED_ISSUER: https://https-proxy:8443
+  SSO_COOKIE_SECURE: "true"
+  SSO_CACHE_DRIVER: db
+  SSO_ACCESS_TOKEN_TTL: 900
+  SSO_REFRESH_TOKEN_TTL: 2592000
+  SSO_SESSION_TTL: 2592000
+  SSO_ADMIN_MFA: "1"
+  SSO_TRUSTED_PROXIES: 172.16.0.0/12
+
+services:
+  certificates:
+    image: sso-php-test:latest
+    user: "0:0"
+    environment: {SSO_ENV: test}
+    volumes:
+      - pg:/postgres
+      - https:/https-proxy
+      - trust:/trust
+      - ./tls-fixture.sh:/fixture.sh:ro
+    command: [sh, /fixture.sh]
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: sso
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: fixture-only-superuser
+    depends_on:
+      certificates: {condition: service_completed_successfully}
+    volumes:
+      - pg:/tls:ro
+      - ./roles-fixture.sh:/roles.sh:ro
+      - ../../docker/postgres:/operator:ro
+    tmpfs: [/var/lib/postgresql/data]
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/tls/server.crt", "-c", "ssl_key_file=/tls/server.key", "-c", "hba_file=/operator/pg_hba.conf"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "sso"]
+      interval: 2s
+      retries: 20
+  app:
+    image: sso-php-app:latest
+    environment: *env
+    volumes: [trust:/trust:ro]
+  cli:
+    image: sso-php-test:latest
+    environment: *env
+    volumes:
+      - trust:/trust:ro
+      - ../../docker/postgres:/operator:ro
+      - ../../commands:/app/commands:ro
+      - ../../models:/app/models:ro
+      - ../../migrations:/app/migrations:ro
+      - ../../services:/app/services:ro
+      - ../../tests:/app/tests:ro
+  web:
+    image: sso-php-web:latest
+    depends_on: [app]
+    volumes:
+      - ../../docker/nginx/app.conf:/etc/nginx/conf.d/default.conf:ro
+  https-proxy:
+    image: sso-php-web:latest
+    volumes:
+      - https:/tls:ro
+      - ../../docker/nginx/https.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [web]
+
+volumes:
+  pg:
+  https:
+  trust:

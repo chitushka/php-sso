@@ -51,6 +51,8 @@ $this->title = 'SSO Admin';
 
       <div class="panel login" v-if="view === 'bootstrap'">
         <h1>Bootstrap admin</h1>
+        <p v-if="bootstrap.operator_only">Initialization requires the operator CLI.</p>
+        <template v-else>
         <label for="bootstrap-username">Username</label>
         <input id="bootstrap-username" v-model="bootstrapForm.username" autocomplete="username">
         <label for="bootstrap-email">Email</label>
@@ -58,11 +60,25 @@ $this->title = 'SSO Admin';
         <label for="bootstrap-password">Password</label>
         <input id="bootstrap-password" type="password" v-model="bootstrapForm.password" autocomplete="new-password">
         <button class="primary" @click="createAdmin">Create admin</button>
+        </template>
+      </div>
+
+      <div class="panel login" v-if="view === 'consent' && consentRequest">
+        <h1>Authorize {{ consentRequest.client_name }}</h1>
+        <p>{{ consentRequest.client_id }}</p>
+        <ul><li v-for="scope in consentRequest.requested_scopes" :key="scope">{{ scope }}</li></ul>
+        <button class="primary" @click="decideConsent(true)">Allow</button>
+        <button @click="decideConsent(false)">Deny</button>
       </div>
 
       <div class="panel login" v-if="view === 'login'">
         <h1>Login</h1>
-        <template v-if="!mfaChallenge">
+        <template v-if="mfaRecoveryCodes.length && user">
+          <p>Save your recovery codes now</p>
+          <pre>{{ mfaRecoveryCodes.join('\n') }}</pre>
+          <button @click="mfaRecoveryCodes = []; refresh()">Continue</button>
+        </template>
+        <template v-else-if="!mfaChallenge">
           <label for="login-username">Username or email</label>
           <input id="login-username" v-model="loginForm.username" autocomplete="username">
           <label for="login-password">Password</label>
@@ -79,6 +95,7 @@ $this->title = 'SSO Admin';
         <template v-else>
           <p class="muted">Enter TOTP or recovery code.</p>
           <label for="login-mfa-code">MFA code</label>
+          <p v-if="enrollmentSecret">Add this secret to your authenticator: <code>{{ enrollmentSecret }}</code></p>
           <input id="login-mfa-code" v-model="mfaLoginForm.code" inputmode="numeric" autocomplete="one-time-code">
           <button class="primary" @click="verifyMfaLogin">Verify MFA</button>
           <button @click="mfaChallenge = ''">Cancel</button>
@@ -476,8 +493,6 @@ $this->title = 'SSO Admin';
           <div>
             <label for="identity-type">Type</label>
             <select id="identity-type" v-model="identityForm.type">
-              <option value="google">google</option>
-              <option value="github">github</option>
               <option value="oidc">oidc</option>
             </select>
           </div>
@@ -507,6 +522,10 @@ $this->title = 'SSO Admin';
           <div>
             <label for="identity-userinfo-url">Userinfo URL</label>
             <input id="identity-userinfo-url" type="url" v-model="identityForm.userinfo_url">
+            <label for="identity-issuer">OIDC issuer</label>
+            <input id="identity-issuer" type="url" v-model="identityForm.issuer">
+            <label for="identity-jwks">JWKS URL (RS256)</label>
+            <input id="identity-jwks" type="url" v-model="identityForm.jwks_url">
           </div>
         </div>
         <button class="primary" @click="saveIdentityProvider">{{ identityForm.id ? 'Update provider' : 'Create provider' }}</button>

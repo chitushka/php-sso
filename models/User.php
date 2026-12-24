@@ -4,6 +4,21 @@ namespace app\models;
 
 use app\components\Rfc3339;
 
+/**
+ * @property string $id
+ * @property string|null $ldap_subject
+ * @property bool $mfa_reenroll
+ * @property bool $mfa_enabled
+ * @property string $mfa_secret
+ * @property int $mfa_last_used_counter
+ * @property string|null $password_hash
+ * @property string $status
+ * @property string $source
+ * @property string|null $tokens_invalid_before
+ * @property string $username
+ * @property string $email
+ * @property bool $email_verified
+ */
 class User extends ValidatedActiveRecord
 {
     public const STATUS_ACTIVE = 'active';

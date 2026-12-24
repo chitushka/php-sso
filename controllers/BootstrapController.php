@@ -9,7 +9,7 @@ class BootstrapController extends ApiController
 {
     public function actionStatus(): array
     {
-        return (new BootstrapService())->status();
+        return (new BootstrapService())->status() + ['operator_only' => Yii::$app->params['environment'] === 'prod'];
     }
 
     public function actionCreate(): array

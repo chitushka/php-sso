@@ -74,3 +74,39 @@ test('admin lifecycle, safety states and mobile navigation', async ({ page }) =>
   expect(mobileLayout.bodyOverflow).toBeLessThanOrEqual(1);
   await expectAccessiblePage(page);
 });
+
+test('RP reauthentication, consent and denial', async ({ page }) => {
+  const credentials = { username: 'browser-admin', password: 'Browser-Smoke-Password-2026!' };
+  const login = await page.request.post('/api/v1/auth/login', { data: credentials });
+  expect(login.status()).toBe(200);
+  const rp = require('node:http').createServer((request, response) => response.end('RP'));
+  await new Promise(resolve => rp.listen(0, '127.0.0.1', resolve));
+  page.once('close', () => rp.close());
+  const redirect = 'http://127.0.0.1:' + rp.address().port + '/callback';
+  const client = {
+    client_id: 'browser-rp', name: 'Browser RP', type: 'public', enabled: true,
+    allowed_scopes: ['openid'], redirect_uris: [redirect], allow_loopback_redirects: true, skip_consent: false
+  };
+  const created = await page.request.post('/api/v1/oauth/clients', {
+    headers: { Authorization: 'Bearer ' + (await login.json()).access_token }, data: client
+  });
+  expect(created.status()).toBe(201);
+  const query = new URLSearchParams({
+    response_type: 'code', client_id: client.client_id, redirect_uri: redirect, scope: 'openid',
+    state: 'test-state', nonce: 'browser-nonce', code_challenge_method: 'S256',
+    code_challenge: 'A'.repeat(43), prompt: 'login consent'
+  });
+  await page.goto('/oauth2/authorize?' + query);
+  await page.getByLabel('Username or email').fill(credentials.username);
+  await page.getByLabel('Password', { exact: true }).fill(credentials.password);
+  await page.locator('#admin-content').getByRole('button', { name: 'Login', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Authorize Browser RP' })).toBeVisible();
+  await page.getByRole('button', { name: 'Allow', exact: true }).click();
+  await page.waitForURL(redirect + '**');
+  expect(new URL(page.url()).searchParams.get('code')).toBeTruthy();
+  query.set('prompt', 'consent');
+  await page.goto('/oauth2/authorize?' + query);
+  await page.getByRole('button', { name: 'Deny', exact: true }).click();
+  await page.waitForURL(redirect + '**');
+  expect(new URL(page.url()).searchParams.get('error')).toBe('access_denied');
+});

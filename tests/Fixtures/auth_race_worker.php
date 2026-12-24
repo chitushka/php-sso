@@ -20,6 +20,29 @@ while (microtime(true) < $startAt) {
 }
 
 switch ((string)($argv[1] ?? '')) {
+    case 'ldap':
+        $user = (new \app\services\LdapService())->authenticate(
+            (string)getenv('SSO_TEST_LDAP_LOGIN'),
+            (string)getenv('SSO_TEST_LDAP_PASSWORD')
+        );
+        echo $user ? $user->id : 'failed';
+        break;
+
+    case 'mfa-setup':
+        try {
+            (new MfaService())->setup(User::findOne($argv[2]));
+            echo 'setup';
+        } catch (DomainException $exception) {
+            echo 'rejected';
+        }
+        break;
+
+    case 'mfa-enable':
+        $user = User::findOne($argv[2]);
+        $result = (new MfaService())->enable($user, $argv[3], $argv[4]);
+        echo (string)$result['status'];
+        break;
+
     case 'password-reset':
         $result = (new AccountService())->resetPassword((string)$argv[2], (string)$argv[3]);
         echo (string)$result['status'];

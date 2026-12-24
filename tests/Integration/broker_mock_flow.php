@@ -96,8 +96,8 @@ function httpRequest(
 
 try {
     $providerId = $db->createCommand(
-        "INSERT INTO identity_providers(code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,scopes,enabled)
-         VALUES (:code,'Mock Broker Provider','oidc',:client_id,:client_secret,:authorize_url,:token_url,:userinfo_url,'openid profile email',true)
+        "INSERT INTO identity_providers(code,name,type,client_id,client_secret,authorize_url,token_url,userinfo_url,issuer,jwks_url,scopes,enabled)
+         VALUES (:code,'Mock Broker Provider','oidc',:client_id,:client_secret,:authorize_url,:token_url,:userinfo_url,:issuer,:jwks,'openid profile email',true)
          RETURNING id",
         [
             ':code' => $providerCode,
@@ -105,6 +105,8 @@ try {
             ':client_secret' => (new CryptoService())->encrypt('mock-secret-' . $suffix),
             ':authorize_url' => $providerUrl . '/authorize?prompt=login&client_id=stale#provider-fragment',
             ':token_url' => $providerUrl . '/token',
+            ':issuer' => $providerUrl,
+            ':jwks' => $providerUrl . '/jwks',
             ':userinfo_url' => $providerUrl . '/userinfo',
         ]
     )->queryScalar();
@@ -119,6 +121,26 @@ try {
             ':password_hash' => password_hash('local-password-123', PASSWORD_DEFAULT),
         ]
     )->queryScalar();
+
+    $brokerUrl = $baseUrl . '/oauth2/broker/' . rawurlencode($providerCode);
+    foreach (['issuer', 'audience', 'party', 'expired', 'nonce', 'subject', 'signature', 'changed'] as $fault) {
+        $started = httpRequest('GET', $brokerUrl . '/login');
+        parse_str(parse_url($started['location'], PHP_URL_QUERY), $params);
+        assertTrue(strlen($params['nonce']) >= 32 && $params['code_challenge_method'] === 'S256', 'nonce and PKCE');
+        httpRequest('GET', $started['location']);
+        if ($fault === 'changed') {
+            $db->createCommand()->update('identity_providers', ['name' => 'Changed'], ['id' => $providerId])->execute();
+        }
+        $rejected = httpRequest('GET', $brokerUrl . '/callback?' . http_build_query([
+            'state' => $params['state'], 'code' => $fault,
+        ]), $started['cookies']);
+        assertTrue(strpos($rejected['location'], 'broker_error=failed') !== false, 'must reject ' . $fault);
+        assertTrue(!isset($rejected['cookies']['sso_session']), 'no session for ' . $fault);
+        assertTrue(!(bool)$db->createCommand(
+            'SELECT EXISTS(SELECT FROM federated_identities WHERE provider_id = :provider)',
+            [':provider' => $providerId]
+        )->queryScalar(), 'no identity on rejection');
+    }
 
     $providerErrorLogin = httpRequest(
         'GET',
@@ -189,6 +211,7 @@ try {
         'broker state transferred to another browser must be rejected'
     );
 
+    httpRequest('GET', $login['location']);
     $collisionCallback = httpRequest(
         'GET',
         $baseUrl . '/oauth2/broker/' . rawurlencode($providerCode) . '/callback?' . http_build_query([
@@ -220,6 +243,8 @@ try {
     $retryAuthorizeParts = parse_url($retryLogin['location']);
     parse_str($retryAuthorizeParts['query'] ?? '', $retryAuthorizeQuery);
 
+    httpRequest('GET', $retryLogin['location']);
+    httpRequest('GET', $providerUrl . '/rotate');
     $callback = httpRequest(
         'GET',
         $baseUrl . '/oauth2/broker/' . rawurlencode($providerCode) . '/callback?' . http_build_query([
@@ -308,6 +333,19 @@ try {
         [':user_id' => $userId, ':provider' => $providerCode]
     )->queryScalar();
     assertTrue($audit === 1, 'broker callback must audit success');
+    $db->createCommand()->update('users', [
+        'mfa_enabled' => true, 'mfa_secret' => (new CryptoService())->encrypt('JBSWY3DPEHPK3PXP'),
+    ], ['id' => $userId])->execute();
+    $challengeLogin = httpRequest('GET', $brokerUrl . '/login');
+    httpRequest('GET', $challengeLogin['location']);
+    parse_str(parse_url($challengeLogin['location'], PHP_URL_QUERY), $params);
+    $challenge = httpRequest('GET', $brokerUrl . '/callback?' . http_build_query([
+        'state' => $params['state'], 'code' => $externalCode,
+    ]), $challengeLogin['cookies']);
+    assertTrue(!isset($challenge['cookies']['sso_session']), 'federation must not bypass MFA');
+    assertTrue(isset($challenge['cookies']['broker_mfa']), 'federation must return a pending challenge');
+    $pending = httpRequest('GET', $baseUrl . '/api/v1/auth/mfa/pending', $challenge['cookies']);
+    assertTrue(!empty(json_decode($pending['body'], true)['mfa_token']), 'browser must receive MFA context');
 
 } catch (Throwable $exception) {
     $failure = $exception;

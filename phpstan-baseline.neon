@@ -103,12 +103,6 @@ parameters:
 			path: /app/models/OAuthClient.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$client_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/OAuthClient.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$created_at\.$#'
 			identifier: property.notFound
 			count: 1
@@ -241,25 +235,7 @@ parameters:
 			path: /app/models/User.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 5
-			path: /app/models/User.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email_verified\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/User.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$first_name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/User.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/models/User.php
@@ -289,31 +265,7 @@ parameters:
 			path: /app/models/User.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$mfa_enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/User.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/User.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/User.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$updated_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/User.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/models/User.php
@@ -343,27 +295,9 @@ parameters:
 			path: /app/services/AccountService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email_verified\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AccountService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$first_name\.$#'
 			identifier: property.notFound
 			count: 1
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 17
 			path: /app/services/AccountService.php
 
 		-
@@ -373,37 +307,7 @@ parameters:
 			path: /app/services/AccountService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$password_hash\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 3
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$tokens_invalid_before\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AccountService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$updated_at\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 2
 			path: /app/services/AccountService.php
@@ -481,103 +385,7 @@ parameters:
 			path: /app/services/AuthService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 8
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$mfa_enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$password_hash\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 3
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$tokens_invalid_before\.$#'
-			identifier: property.notFound
-			count: 4
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AuthorizationService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\Role\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email_verified\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$password_hash\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BootstrapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/services/BootstrapService.php
@@ -607,18 +415,6 @@ parameters:
 			path: /app/services/BrokerService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$authorize_url\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$client_id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/BrokerService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$client_secret\.$#'
 			identifier: property.notFound
 			count: 1
@@ -629,78 +425,6 @@ parameters:
 			identifier: property.notFound
 			count: 5
 			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$scopes\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$token_url\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$userinfo_url\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email_verified\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 5
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/BrokerService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$authorize_url\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/IdentityProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$client_id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/IdentityProviderAdminService.php
 
 		-
 			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$client_secret\.$#'
@@ -721,25 +445,7 @@ parameters:
 			path: /app/services/IdentityProviderAdminService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderAdminService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/IdentityProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$scopes\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$token_url\.$#'
 			identifier: property.notFound
 			count: 2
 			path: /app/services/IdentityProviderAdminService.php
@@ -749,30 +455,6 @@ parameters:
 			identifier: property.notFound
 			count: 5
 			path: /app/services/IdentityProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$updated_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$userinfo_url\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/IdentityProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$authorize_url\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/IdentityProviderPolicy.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$client_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderPolicy.php
 
 		-
 			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$code\.$#'
@@ -793,45 +475,15 @@ parameters:
 			path: /app/services/IdentityProviderPolicy.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderPolicy.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$name\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/services/IdentityProviderPolicy.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$scopes\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderPolicy.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$token_url\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/IdentityProviderPolicy.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$type\.$#'
 			identifier: property.notFound
 			count: 1
-			path: /app/services/IdentityProviderPolicy.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$updated_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/IdentityProviderPolicy.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\IdentityProvider\:\:\$userinfo_url\.$#'
-			identifier: property.notFound
-			count: 2
 			path: /app/services/IdentityProviderPolicy.php
 
 		-
@@ -895,12 +547,6 @@ parameters:
 			path: /app/services/LdapProviderAdminService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\LdapProvider\:\:\$enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/LdapProviderAdminService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\LdapProvider\:\:\$group_attribute\.$#'
 			identifier: property.notFound
 			count: 1
@@ -908,12 +554,6 @@ parameters:
 
 		-
 			message: '#^Access to an undefined property app\\models\\LdapProvider\:\:\$host\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/LdapProviderAdminService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\LdapProvider\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/services/LdapProviderAdminService.php
@@ -1009,12 +649,6 @@ parameters:
 			path: /app/services/LdapService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\LdapProvider\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: /app/services/LdapService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\LdapProvider\:\:\$port\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1045,24 +679,6 @@ parameters:
 			path: /app/services/LdapService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/LdapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email_verified\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/LdapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 4
-			path: /app/services/LdapService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$ldap_dn\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1070,24 +686,6 @@ parameters:
 
 		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$ldap_provider_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/LdapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/LdapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/LdapService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/services/LdapService.php
@@ -1129,36 +727,6 @@ parameters:
 			path: /app/services/MfaService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 13
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$mfa_enabled\.$#'
-			identifier: property.notFound
-			count: 3
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$mfa_last_used_counter\.$#'
-			identifier: property.notFound
-			count: 6
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$mfa_secret\.$#'
-			identifier: property.notFound
-			count: 5
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/MfaService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$allow_loopback_redirects\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1174,12 +742,6 @@ parameters:
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$backchannel_logout_uri\.$#'
 			identifier: property.notFound
 			count: 2
-			path: /app/services/OAuthClientService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$client_id\.$#'
-			identifier: property.notFound
-			count: 3
 			path: /app/services/OAuthClientService.php
 
 		-
@@ -1327,12 +889,6 @@ parameters:
 			path: /app/services/OAuthService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$client_id\.$#'
-			identifier: property.notFound
-			count: 20
-			path: /app/services/OAuthService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$client_secret_hash\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1417,42 +973,6 @@ parameters:
 			path: /app/services/OAuthService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/OAuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 12
-			path: /app/services/OAuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/OAuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/OAuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/OidcService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/OidcService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\Group\:\:\$code\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1513,27 +1033,9 @@ parameters:
 			path: /app/services/RbacService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email\.$#'
-			identifier: property.notFound
-			count: 4
-			path: /app/services/UserService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$email_verified\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/UserService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$first_name\.$#'
 			identifier: property.notFound
 			count: 1
-			path: /app/services/UserService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 4
 			path: /app/services/UserService.php
 
 		-
@@ -1543,37 +1045,7 @@ parameters:
 			path: /app/services/UserService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$password_hash\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/UserService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$source\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/UserService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$status\.$#'
-			identifier: property.notFound
-			count: 4
-			path: /app/services/UserService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$tokens_invalid_before\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/UserService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$updated_at\.$#'
-			identifier: property.notFound
-			count: 2
-			path: /app/services/UserService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\User\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 2
 			path: /app/services/UserService.php

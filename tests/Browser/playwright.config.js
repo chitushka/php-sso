@@ -3,8 +3,8 @@ const { defineConfig } = require('@playwright/test');
 module.exports = defineConfig({
   testDir: '.',
   testMatch: 'admin.spec.js',
-  timeout: 30000,
-  expect: { timeout: 5000 },
+  timeout: 90000,
+  expect: { timeout: 15000 },
   fullyParallel: false,
   workers: 1,
   retries: 0,

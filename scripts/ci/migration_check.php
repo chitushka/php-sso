@@ -108,7 +108,7 @@ try {
     }
 
     // Rollback удаляет ограничения, после чего повторный upgrade снова чинит drift.
-    $run(['migrate/down', '3', '--interactive=0']);
+    $run(['migrate/down', '4', '--interactive=0']);
     $db->exec("UPDATE oidc_signing_keys SET status = 'active', expires_at = NULL");
     $db->exec("INSERT INTO mfa_recovery_codes(user_id,code_hash)
         SELECT id, encode(digest('second-legacy-recovery-code', 'sha256'), 'hex')

@@ -21,3 +21,29 @@ services:
     env_file:
       - path: .env.development
         required: true
+
+  tls-init:
+    image: sso-php-app:latest
+    restart: "no"
+    user: "0:0"
+    volumes:
+      - dev_https:/tls
+    command: >-
+      sh -lc "if [ ! -s /tls/server.crt ] || [ ! -s /tls/server.key ]; then
+      openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 825
+      -subj '/CN=localhost'
+      -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+      -keyout /tls/server.key -out /tls/server.crt;
+      fi;
+      chown 101:101 /tls/server.crt /tls/server.key;
+      chmod 644 /tls/server.crt; chmod 600 /tls/server.key"
+
+  https-proxy:
+    volumes:
+      - dev_https:/tls:ro
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+
+volumes:
+  dev_https:

@@ -4,6 +4,7 @@
   global.AdminAuth = {
     data() {
       return {
+        enrollmentSecret: '',
         mfaChallenge: '',
         bootstrapForm: { username: 'admin', email: 'admin@example.com', password: '' },
         loginForm: { username: 'admin', password: '' },
@@ -26,6 +27,7 @@
       async login() {
         const data = await this.api('/api/v1/auth/login', { method: 'POST', body: JSON.stringify(this.loginForm) });
         if (data.mfa_required) {
+          this.enrollmentSecret = data.enrollment?.secret || '';
           this.mfaChallenge = data.mfa_token;
           this.message = 'MFA verification required';
           return;
@@ -132,6 +134,11 @@
         this.user = data.user;
         this.mfaChallenge = '';
         this.mfaLoginForm.code = '';
+        this.enrollmentSecret = '';
+        if (data.recovery_codes) {
+          this.mfaRecoveryCodes = data.recovery_codes;
+          return;
+        }
         this.message = 'Signed in';
         await this.refresh();
       },

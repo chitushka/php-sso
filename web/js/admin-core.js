@@ -11,6 +11,8 @@
         accessToken: '',
         user: null,
         bootstrap: {},
+        consentRequest: null,
+        resumingAuthorization: false,
         discovery: {},
       };
     },
@@ -18,8 +20,21 @@
       if (window.location.pathname === '/login') {
         this.view = 'login';
       }
-      await this.restoreSession();
       const params = new URLSearchParams(window.location.search);
+      if (params.get('broker_mfa')) {
+        const challenge = await this.api('/api/v1/auth/mfa/pending');
+        this.mfaChallenge = challenge.mfa_token;
+        this.enrollmentSecret = challenge.enrollment?.secret || '';
+        return;
+      }
+      if (params.has('consent')) {
+        const id = params.get('consent');
+        if (this.authorizationContinuation() !== '/oauth2/authorize?resume=' + id) return;
+        this.consentRequest = await this.api('/oauth2/consent?resume=' + encodeURIComponent(id));
+        this.view = 'consent';
+        return;
+      }
+      if (!params.has('reauth')) await this.restoreSession();
       if (params.get('broker_error')) {
         this.message = 'External sign-in failed';
         history.replaceState({}, document.title, '/');
@@ -41,6 +56,20 @@
       },
     },
     methods: {
+      async decideConsent(allow) {
+        const next = this.authorizationContinuation();
+        if (!next || !this.consentRequest) return;
+        if (allow) {
+          await this.api('/oauth2/consent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': AdminApi.cookie('sso_csrf') },
+            body: JSON.stringify({
+              client_id: this.consentRequest.client_id, scope: this.consentRequest.requested_scopes.join(' ')
+            })
+          });
+        }
+        window.location.replace(next + (allow ? '' : '&cancel=1'));
+      },
       authorizationContinuation() {
         const target = new URLSearchParams(window.location.search).get('continue');
         if (!target || target.length > 8192 || !target.startsWith('/oauth2/authorize?') || /[\x00-\x20\x7f\\]/.test(target)) {
@@ -57,7 +86,9 @@
       },
       resumeAuthorization() {
         const target = this.authorizationContinuation();
+        if (this.resumingAuthorization) return true;
         if (this.user && target) {
+          this.resumingAuthorization = true;
           window.location.replace(target);
           return true;
         }

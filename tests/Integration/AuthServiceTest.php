@@ -370,6 +370,77 @@ class AuthServiceTest extends TestCase
         }
     }
 
+    public function testConcurrentSetupCannotEraseEnabledFactor(): void
+    {
+        $service = new MfaService();
+        $secret = $service->setup(User::findOne($this->userId))['secret'];
+        $results = $this->runConcurrentWorkers([
+            ['mfa-enable', $this->userId, $secret, $this->totpCode($secret)],
+            ['mfa-setup', $this->userId],
+        ]);
+        $user = User::findOne($this->userId);
+        if ($results[0] === '200') {
+            $this->assertSame('rejected', $results[1]);
+            $this->assertTrue((bool)$user->mfa_enabled);
+        } else {
+            $this->assertSame(['409', 'setup'], $results);
+            $this->assertFalse((bool)$user->mfa_enabled);
+        }
+    }
+
+    public function testAdministratorEnrollmentAndFederatedChallenge(): void
+    {
+        $old = Yii::$app->params['adminMfa'];
+        Yii::$app->params['adminMfa'] = true;
+        try {
+            $auth = new AuthService();
+            $request = $this->request();
+            $credentials = ['username' => $this->username, 'password' => 'correct-password-123'];
+            $before = $auth->login($credentials, $request);
+            Yii::$app->db->createCommand(
+                "INSERT INTO user_roles(user_id, role_id) SELECT :id, id FROM roles WHERE code = 'admin'",
+                [':id' => $this->userId]
+            )->execute();
+            $this->assertNull($auth->userBySession($before->metadata['cookie']->value));
+            $login = $auth->login($credentials, $request);
+            $this->assertArrayNotHasKey('cookie', $login->metadata);
+            $this->assertArrayNotHasKey('access_token', $login->data);
+            $stale = User::findOne($this->userId);
+            $payload = [
+                'mfa_token' => $login->data['mfa_token'],
+                'code' => $this->totpCode($login->data['enrollment']['secret']),
+            ];
+            $enabled = $auth->verifyMfaLogin($payload, $request);
+            $this->assertSame(200, $enabled->status);
+            $this->assertCount(8, $enabled->data['recovery_codes']);
+            $this->assertSame(401, $auth->verifyMfaLogin($payload, $request)->status);
+            $broker = $auth->issueFederatedLogin(User::findOne($this->userId), $request);
+            $this->assertTrue($broker->data['mfa_required']);
+            $this->assertArrayNotHasKey('cookie', $broker->metadata);
+            try {
+                (new MfaService())->setup($stale);
+                $this->fail('stale enrollment accepted');
+            } catch (\DomainException $exception) {
+                $this->assertTrue((bool)User::findOne($this->userId)->mfa_enabled);
+            }
+            $operator = new \app\commands\OperatorController('operator', Yii::$app);
+            $this->assertSame(0, $operator->actionResetFactor($this->username));
+            $this->assertNull($auth->userBySession($enabled->metadata['cookie']->value));
+            $this->assertSame(401, $auth->verifyMfaLogin([
+                'mfa_token' => $broker->data['mfa_token'], 'code' => $enabled->data['recovery_codes'][0],
+            ], $request)->status);
+            $this->assertArrayHasKey('enrollment', $auth->login($credentials, $request)->data);
+            $this->assertSame(1, $operator->actionResetFactor($this->username));
+            $this->assertSame(1, (int)Yii::$app->db->createCommand(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'operator_factor_recovery' AND target_id = :id",
+                [':id' => $this->userId]
+            )->queryScalar());
+
+        } finally {
+            Yii::$app->params['adminMfa'] = $old;
+        }
+    }
+
     public function testMfaVerificationDistinguishesTokenCodeAndLockout(): void
     {
         $mfa = new MfaService();

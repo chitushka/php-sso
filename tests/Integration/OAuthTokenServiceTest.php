@@ -150,15 +150,65 @@ class OAuthTokenServiceTest extends TestCase
         $this->assertSame(1, $this->refreshTokenCount($flow['client_id']));
     }
 
+    public function testInteractiveLoginConsentBrowserBindingAndReplay(): void
+    {
+        $flow = $this->issueAuthorizationCodeToken(false);
+        $service = new OAuthService();
+        $params = [
+            'response_type' => 'code', 'client_id' => $flow['client_id'],
+            'redirect_uri' => 'https://rp.example.test/callback', 'scope' => 'profile',
+            'state' => 'interactive-state', 'prompt' => 'login consent', 'max_age' => '0',
+            'code_challenge' => JwtService::base64url(hash('sha256', $flow['verifier'], true)),
+            'code_challenge_method' => 'S256',
+        ];
+        $bad = $service->authorize($this->getRequest(['prompt' => 'none login'] + $params));
+        $this->assertStringContainsString('error=invalid_request', $bad->metadata['redirect']);
+        $silent = $service->authorize($this->getRequest(['prompt' => 'none'] + $params));
+        $this->assertStringContainsString('error=login_required', $silent->metadata['redirect']);
+        $cookies = ['sso_session' => $this->loginSessionToken()];
+        Yii::$app->db->createCommand(
+            "UPDATE sessions SET created_at = now() - interval '1 hour' WHERE token_hash = :hash",
+            [':hash' => hash('sha256', $cookies['sso_session'])]
+        )->execute();
+        $expired = $service->authorize($this->getRequest(['prompt' => 'none', 'max_age' => '60'] + $params, $cookies));
+        $this->assertStringContainsString('error=login_required', $expired->metadata['redirect']);
+        $first = $service->authorize($this->getRequest($params, $cookies));
+        $second = $service->authorize($this->getRequest($params, $cookies));
+        $this->assertNotSame($first->metadata['redirect'], $second->metadata['redirect']);
+        $cookies['sso_session'] = $this->loginSessionToken();
+        foreach ([$first, $second] as $index => $start) {
+            $binding = $start->metadata['binding'];
+            $resume = ['resume' => substr($binding->name, 5)];
+            $this->assertSame(400, $service->authorize($this->getRequest($resume, $cookies))->status);
+            $cookies[$binding->name] = $binding->value;
+            $consent = $service->authorize($this->getRequest($resume, $cookies));
+            $this->assertStringContainsString('&consent=', $consent->metadata['redirect']);
+            $this->assertSame(400, $service->authorize($this->getRequest($resume, $cookies))->status);
+            $cookie = $consent->metadata['binding'];
+            $cookies[$cookie->name] = $cookie->value;
+            $next = ['resume' => substr($cookie->name, 5)];
+            $info = $service->consentInfo($this->getRequest($next, $cookies));
+            $this->assertSame($flow['client_id'], $info->data['client_id']);
+            if ($index === 0) {
+                $next['cancel'] = '1';
+            } else {
+                $this->assertTrue($service->grantConsent($this->getRequest([], $cookies), $params)->isSuccess());
+            }
+            $result = $service->authorize($this->getRequest($next, $cookies));
+            $this->assertStringContainsString($index ? 'code=' : 'error=access_denied', $result->metadata['redirect']);
+        }
+    }
+
     public function testIdTokenCarriesNonceAndGrantAuthenticationTime(): void
     {
         $flow = $this->issueAuthorizationCodeToken(true, 'openid profile', 'nonce-from-authorize');
         $codeClaims = $this->jwtPayload($flow['token']['data']['id_token']);
         $codeCreatedAt = (int)Yii::$app->db->createCommand(
-            'SELECT FLOOR(EXTRACT(EPOCH FROM created_at))::bigint FROM oauth_authorization_codes WHERE client_id = :client_id',
+            'SELECT auth_time FROM oauth_authorization_codes WHERE client_id = :client_id',
             [':client_id' => $flow['client_id']]
         )->queryScalar();
 
+        $this->assertLessThanOrEqual(time() - 3599, $codeCreatedAt);
         $this->assertSame('nonce-from-authorize', $codeClaims['nonce']);
         $this->assertSame($codeCreatedAt, $codeClaims['auth_time']);
 
@@ -575,6 +625,11 @@ class OAuthTokenServiceTest extends TestCase
 
         $verifier = 'verifier-' . bin2hex(random_bytes(24));
         $challenge = JwtService::base64url(hash('sha256', $verifier, true));
+        $session = $this->loginSessionToken();
+        Yii::$app->db->createCommand(
+            "UPDATE sessions SET created_at = now() - interval '1 hour' WHERE token_hash = :hash",
+            [':hash' => hash('sha256', $session)]
+        )->execute();
         $authorize = $service->authorize($this->getRequest([
             'response_type' => 'code',
             'client_id' => $clientId,
@@ -584,7 +639,7 @@ class OAuthTokenServiceTest extends TestCase
             'code_challenge' => $challenge,
             'code_challenge_method' => 'S256',
             'nonce' => $nonce,
-        ], ['sso_session' => $this->loginSessionToken()]));
+        ], ['sso_session' => $session]));
 
         $this->assertTrue($authorize->isSuccess());
         $redirect = parse_url($authorize->metadata['redirect']);

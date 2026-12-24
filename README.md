@@ -36,9 +36,41 @@ make up-development
 
 Приложение доступно на `http://localhost:8080`, локальный HTTPS proxy — на `https://localhost:8443`, PostgreSQL — на `localhost:5433`.
 
-Порты `8080` и `5433` публикует только `docker-compose.development.yml`, который автоматически подключает `make up-development`. Базовый production Compose публикует только TLS entrypoint `8443`; внутренние HTTP и PostgreSQL доступны лишь в Docker networks.
+Порты `8080` и `5433` публикует только `docker-compose.development.yml`, который автоматически подключает `make up-development`. Production Compose с файлом `docker-compose.production.yml` публикует только TLS entrypoint `8443`; внутренние HTTP и PostgreSQL доступны лишь в Docker networks.
 
-`.env.development.example` предназначен только для разработки. `.env.example` задаёт fail-closed production-конфигурацию: перед запуском необходимы уникальные secrets, нестандартный пароль БД, HTTPS issuer и PostgreSQL `sslmode=verify-full` с доверенным CA. Production secrets следует передавать через `*_FILE` и read-only mounts. Production запускается через `make up` без development override.
+`.env.development.example` предназначен только для разработки. `.env.example` задаёт fail-closed production-конфигурацию: перед запуском необходимы уникальные secrets, нестандартный пароль БД, HTTPS issuer и PostgreSQL `sslmode=verify-full` с доверенным CA. Production secrets следует передавать через `*_FILE` и read-only mounts. Для production обязательно подключайте `docker-compose.production.yml`. Команды `make up`, `make migrate`, `make cleanup` и `make deployment-check` подключают его автоматически.
+
+## Первая установка и восстановление доступа
+
+На выделенном узле скопируйте `.env.example` в `.env`, задайте внешний HTTPS issuer, API audience и ожидаемый issuer. Каталог `SSO_SECRET_DIR` должен находиться вне репозитория и контекста Docker. Для объединения конфигураций нужен Compose с поддержкой `!override`. До запуска проверьте итоговую конфигурацию командой `docker compose -f docker-compose.yml -f docker-compose.production.yml config --quiet`.
+
+- В `database-tls/` и `https-tls/` положите разные пары `server.crt` с цепочкой и `server.key`. SAN базы должен содержать `postgres`, SAN HTTPS — публичное имя. Закрытые ключи доступны только UID 999 и 101 соответственно, режим 0600. Не помещайте ключи CA на сервер.
+- Подготовьте `postgres-ca.pem`, `ldap-ca.pem`, `postgres-password`, `jwt-secret` и `encryption-key`. Для каждого секрета используйте независимое случайное значение не короче 32 байт. У PHP (UID 33) должен быть доступ на чтение своих файлов и CA. Суперпользователь PostgreSQL получает отдельный пароль.
+- В `runtime-url`, `migrator-url` и `cleanup-url` укажите по одному URL вида `postgres://sso_runtime:<URL-encoded-password>@postgres:5432/sso?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca`. Подставьте роль `sso_runtime`, `sso_migrator` или `sso_cleanup` и её уникальный пароль. Удалите прямые значения переменных при использовании `*_FILE`.
+- Следующие команды рассчитаны на новый выделенный кластер. Скрипт ролей запускается один раз, интерактивно запрашивает пароли четырёх ролей. Восстановление схемы выполняет оператор от имени владельца. Роль `sso_backup` предназначена только для чтения. Сетевой доступ к другим базам закрывает `pg_hba.conf`.
+
+```bash
+export COMPOSE_FILE=docker-compose.yml:docker-compose.production.yml
+make build build-test
+docker compose up -d --wait postgres
+docker compose exec -u postgres postgres psql -d sso -f /operator/roles.sql
+make migrate
+docker compose exec -T -u postgres postgres psql -d sso -f /operator/grants.sql
+make deployment-check
+docker compose run --rm -T app php yii operator/initialize admin admin@example.org < /run/operator/admin-password
+make up
+unset COMPOSE_FILE
+```
+
+Передайте пароль первой строкой из защищённого источника через stdin. Не указывайте его в аргументах, URL или истории команд. При первом входе сохраните TOTP и одноразовые коды восстановления. В production MFA для роли admin обязательна, включая наследование через группы. В тестовой среде политику включает `SSO_ADMIN_MFA=1`.
+
+При утрате факторов после независимой проверки личности оператор выполняет `php yii operator/reset-factor USERNAME` в контейнере app. Для восстановления административного доступа к существующей локальной записи используется `php yii operator/recover USERNAME` с новым паролем через stdin. Эта команда активирует запись и назначает admin. Обе команды отзывают сессии, токены, коды и одноразовые ссылки, требуют повторной настройки MFA и записывают событие аудита. Ограничьте доступ к CLI и фиксируйте имя оператора в журнале инфраструктуры. Если удалены все локальные записи, восстановите проверенную копию или создайте локальную запись по утверждённой процедуре администратора БД. Не очищайте `installation`.
+
+При обновлении до `m261223_000015_secure_login` остановите запись. Оставьте включённым максимум один LDAP-каталог. Для ранее импортированных записей после проверки владельца внесите в `users.ldap_subject` значение entryUUID в нижнем регистре или hex исходных 16 байт objectGUID. Автоматического связывания по логину нет. Миграция отключает прежние OIDC-провайдеры. Проверьте прежние связи, укажите issuer, JWKS URL и scope openid, затем включите провайдеры. Примените grants.sql заново. Обратная миграция удаляет контекст входа, поэтому до обновления необходима резервная копия.
+
+При смене сертификатов сначала распространите доверенные CA, затем замените пары ключей и цепочек. Проверьте права, выполните `SELECT pg_reload_conf()` через локальный psql и `nginx -t`, затем `nginx -s reload` на HTTPS proxy. При замене смонтированных файлов пересоздайте потребителей. Проверьте новые соединения и smoke до удаления старого доверия. Для smoke задайте в оболочке `SSO_SMOKE_ENV` с путём к отдельному защищённому env-файлу с `SSO_ISSUER` и `SSO_DEPLOYMENT_SMOKE_*`. Используйте доверенный системный CA, не отключайте проверку TLS. В CI `sh scripts/ci/secure-stack.sh` проверяет отдельный тестовый кластер, права, конкурентную инициализацию, истечение и ротацию сертификатов, вход, PKCE, refresh и выход.
+
+При обнаружении секрета остановите публикацию, отзовите его у источника, выпустите замену, отзовите затронутые сессии и проверьте аудит. Для ключа шифрования сначала выполните проверенный перенос зашифрованных данных с сохранением доступа к старому ключу в изолированном хранилище. Удалите или изолируйте затронутые образы, кеши, логи и артефакты, пересоберите их из очищенного дерева. Перед публикацией повторите сканирование и проверку слоёв `sh scripts/ci/image_secrets.sh` на чистом коммите.
 
 ## Проверки
 
@@ -119,7 +151,7 @@ make smoke-authenticated
 3. Примените миграции отдельной operations-задачей:
 
    ```bash
-   docker compose --profile operations run --rm migrate
+   make migrate
    ```
 
 4. До запуска новой версии выполните `make deployment-check`: проверка fail-closed сверяет обязательные таблицы, столбцы, constraints, triggers и индексы, а также диагностирует нарушения DB-модели пользователей, OAuth clients и signing keys.

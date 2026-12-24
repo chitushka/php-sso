@@ -48,6 +48,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build production and test images
         run: make build build-test runtime-check
+      - name: Check tracked files and every image layer
+        run: sh scripts/ci/image_secrets.sh
+      - name: TLS, roles, bootstrap and authenticated smoke
+        run: sh scripts/ci/secure-stack.sh
       - name: Static quality and repository checks
         run: make quality
       - name: Database migrations
@@ -60,12 +64,20 @@ jobs:
         run: make browser-smoke
       - name: Composer security audit
         run: make audit
+      - run: mkdir -p artifacts
       - name: Generate image SBOM
         uses: anchore/sbom-action@v0.24.0
         with:
           image: sso-php-app:latest
-          artifact-name: sso-php-app.spdx.json
+          output-file: artifacts/sso-php-app.spdx.json
+          upload-artifact: false
           format: spdx-json
+      - name: Check release artifacts before upload
+        run: docker run --rm -e SSO_ENV=test -v "$PWD/artifacts:/release:ro" sso-php-test:latest php scripts/ci/secret_scan.php /release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sso-php-app.spdx.json
+          path: artifacts/sso-php-app.spdx.json
       - name: Scan production image
         uses: aquasecurity/trivy-action@v0.35.0
         with:

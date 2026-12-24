@@ -40,10 +40,12 @@ class DeploymentController extends Controller
             'SSO_COOKIE_SECURE',
             'SSO_CACHE_DRIVER',
             'SSO_TRUSTED_PROXIES',
+            'SSO_LDAP_ALLOWED_HOSTS',
+            'SSO_LDAP_ALLOW_INSECURE',
         ];
         $environment = [];
         foreach ($names as $name) {
-            $environment[$name] = getenv($name) === false ? '' : (string)getenv($name);
+            $environment[$name] = (string)Environment::value($name, '');
         }
 
         $service = new DeploymentCheckService(Yii::$app->db, $environment, new CryptoService());
