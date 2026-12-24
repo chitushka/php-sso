@@ -1,20 +1,21 @@
 ARG PHP_VERSION=8.4
+ARG PHP_DIGEST=43e1ac38217031dbbecae60e84ccf8593722031559178d199bf56adb0145d5d0
 ARG PHP_DEBIAN_SUITE=bookworm
 
-FROM composer:2 AS vendor-production
+FROM composer:2@sha256:af98f42dfff7c68ba8d53c2164fd9fde1087b7d449514baa38c418b1f6bc4bac AS vendor-production
 WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --prefer-dist --no-progress \
     --optimize-autoloader \
     --ignore-platform-req=ext-ldap --ignore-platform-req=ext-pdo_pgsql
 
-FROM composer:2 AS vendor-test
+FROM composer:2@sha256:af98f42dfff7c68ba8d53c2164fd9fde1087b7d449514baa38c418b1f6bc4bac AS vendor-test
 WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-interaction --prefer-dist --no-progress --optimize-autoloader \
     --ignore-platform-req=ext-ldap --ignore-platform-req=ext-pdo_pgsql
 
-FROM php:${PHP_VERSION}-fpm-${PHP_DEBIAN_SUITE} AS php-base
+FROM php:${PHP_VERSION}-fpm-${PHP_DEBIAN_SUITE}@sha256:${PHP_DIGEST} AS php-base
 ARG PHP_DEBIAN_SUITE
 RUN if [ "$PHP_DEBIAN_SUITE" = bullseye ]; then \
       sed -i 's|deb.debian.org|archive.debian.org|g' /etc/apt/sources.list; \
@@ -26,7 +27,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev libldap2-dev \
     && docker-php-ext-configure ldap --with-libdir=lib/x86_64-linux-gnu \
     && docker-php-ext-install pdo_pgsql ldap \
-    && pecl install pcov \
+    && pecl install pcov-1.0.12 \
     && docker-php-ext-enable pcov \
     && rm -rf /var/lib/apt/lists/*
 
@@ -58,6 +59,7 @@ COPY --from=vendor-production --chown=www-data:www-data /app/vendor ./vendor
 RUN mkdir -p runtime web/assets \
     && chown -R www-data:www-data runtime web/assets \
     && chmod 0750 runtime web/assets
+RUN printf '[www]\npm = static\npm.max_children = 4\nrequest_terminate_timeout = 30s\n' > /usr/local/etc/php-fpm.d/zz-budget.conf
 USER www-data
 EXPOSE 9000
 CMD ["php-fpm", "-F"]

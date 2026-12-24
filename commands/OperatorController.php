@@ -14,6 +14,24 @@ use yii\console\Controller;
 
 final class OperatorController extends Controller
 {
+    public function actionInvalidateAfterRestore(): int
+    {
+        return Yii::$app->db->transaction(function ($db): int {
+            (new AdminInvariantService())->lock();
+            foreach (
+                ['sessions', 'refresh_tokens', 'oauth_authorization_codes', 'one_time_tokens',
+                'mfa_recovery_codes', 'pending_authorizations', 'broker_login_states', 'delivery_outbox'] as $table
+            ) {
+                $db->createCommand()->delete($table)->execute();
+            }
+            $db->createCommand("UPDATE users SET tokens_invalid_before = clock_timestamp(),
+                mfa_reenroll = mfa_enabled OR mfa_reenroll, mfa_enabled = false,
+                mfa_secret = '', mfa_last_used_counter = 0")->execute();
+            AuditService::record(null, 'restore_credentials_invalidated', 'installation', 'restore');
+            return self::EXIT_CODE_NORMAL;
+        });
+    }
+
     public function actionInitialize(string $username, string $email): int
     {
         $password = rtrim((string)fgets(STDIN), "\r\n");

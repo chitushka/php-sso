@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17@sha256:a426e44bac0b759c95894d68e1a0ac03ecc20b619f498a91aae373bf06d8508d
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-sso}
@@ -25,6 +25,7 @@ services:
       context: .
       target: production
       args:
+        PHP_DIGEST: ${PHP_DIGEST:-43e1ac38217031dbbecae60e84ccf8593722031559178d199bf56adb0145d5d0}
         PHP_VERSION: ${PHP_VERSION:-8.4}
         PHP_DEBIAN_SUITE: ${PHP_DEBIAN_SUITE:-bookworm}
     image: sso-php-app:latest
@@ -58,6 +59,7 @@ services:
       context: .
       target: test
       args:
+        PHP_DIGEST: ${PHP_DIGEST:-43e1ac38217031dbbecae60e84ccf8593722031559178d199bf56adb0145d5d0}
         PHP_VERSION: ${PHP_VERSION:-8.4}
         PHP_DEBIAN_SUITE: ${PHP_DEBIAN_SUITE:-bookworm}
     image: sso-php-test:latest
@@ -179,6 +181,30 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  delivery-worker:
+    image: sso-php-app:latest
+    profiles: ["operations"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SSO_ENV: ${SSO_ENV:-prod}
+      SSO_DATABASE_URL: ${SSO_DATABASE_URL:-}
+    command:
+      - /bin/sh
+      - -lc
+      - while true; do php yii delivery/run; sleep 5; done
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/runtime:uid=33,gid=33,mode=0750
+    security_opt:
+      - no-new-privileges:true
+
   cleanup-scheduler:
     image: sso-php-app:latest
     profiles: ["operations"]
@@ -236,7 +262,7 @@ services:
       - no-new-privileges:true
 
   backup-restore-test:
-    image: postgres:17
+    image: postgres:17@sha256:a426e44bac0b759c95894d68e1a0ac03ecc20b619f498a91aae373bf06d8508d
     profiles:
       - operations
     restart: "no"

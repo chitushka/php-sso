@@ -67,8 +67,8 @@ if ($production) {
     if ($metricsAllowedCidrs === '' && strlen($metricsBearerToken) < 32) {
         throw new RuntimeException('production metrics endpoint requires CIDR allowlist or bearer token');
     }
-    if ($smtpUsername !== '' && !$smtpStartTls) {
-        throw new RuntimeException('SSO_SMTP_STARTTLS is required for authenticated production SMTP');
+    if (($smtpUsername !== '' || Environment::value('SSO_SMTP_HOST', '') !== '') && !$smtpStartTls) {
+        throw new RuntimeException('SSO_SMTP_STARTTLS is required for production SMTP');
     }
 }
 
@@ -81,6 +81,7 @@ return [
     'jwtSecret' => $jwtSecret,
     'encryptionKey' => $encryptionKey,
     'accessTokenTtl' => Environment::int('SSO_ACCESS_TOKEN_TTL', 900, 60, 86400),
+    'sessionIdleTtl' => Environment::int('SSO_SESSION_IDLE_TTL', 3600, 60, 86400),
     'sessionTtl' => Environment::int('SSO_SESSION_TTL', 2592000, 300, 31536000),
     'refreshTokenTtl' => Environment::int('SSO_REFRESH_TOKEN_TTL', 2592000, 300, 31536000),
     'cookieSecure' => Environment::bool('SSO_COOKIE_SECURE', $production),
@@ -108,6 +109,9 @@ return [
         'auth/forgot-password',
         'auth/reset-password',
         'auth/verify-email',
+        'auth/request-email-verification',
+        'broker/login',
+        'broker/callback',
         'bootstrap/create',
         'oauth/token',
         'oauth/revoke',

@@ -11,6 +11,8 @@ x-env: &env
   SSO_REFRESH_TOKEN_TTL: 2592000
   SSO_SESSION_TTL: 2592000
   SSO_ADMIN_MFA: "1"
+  SSO_RATE_LIMIT_BURST: 1000
+  SSO_RATE_LIMIT_PER_MINUTE: 1000
   SSO_TRUSTED_PROXIES: 172.16.0.0/12
 
 services:
@@ -25,8 +27,9 @@ services:
       - ./tls-fixture.sh:/fixture.sh:ro
     command: [sh, /fixture.sh]
   postgres:
-    image: postgres:17
+    image: postgres:17@sha256:a426e44bac0b759c95894d68e1a0ac03ecc20b619f498a91aae373bf06d8508d
     environment:
+      SSO_ENV: test
       POSTGRES_DB: sso
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: fixture-only-superuser
@@ -35,6 +38,8 @@ services:
     volumes:
       - pg:/tls:ro
       - ./roles-fixture.sh:/roles.sh:ro
+      - ./restore-fixture.sh:/restore.sh:ro
+      - trust:/trust:ro
       - ../../docker/postgres:/operator:ro
     tmpfs: [/var/lib/postgresql/data]
     command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/tls/server.crt", "-c", "ssl_key_file=/tls/server.key", "-c", "hba_file=/operator/pg_hba.conf"]

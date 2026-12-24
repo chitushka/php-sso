@@ -22,7 +22,7 @@ runtime-check:
 	docker run --rm -v "$(CURDIR)/scripts/ci/runtime_check.php:/tmp/runtime_check.php:ro" --entrypoint php sso-php-app:latest /tmp/runtime_check.php
 
 up:
-	$(PRODUCTION) up -d postgres app web https-proxy cleanup-scheduler
+	$(PRODUCTION) up -d postgres app web https-proxy cleanup-scheduler delivery-worker
 
 up-development:
 	docker compose -f docker-compose.yml -f docker-compose.development.yml --env-file .env.development --profile operations up -d
@@ -70,13 +70,21 @@ quality: lint cs analyse verify-assets verify-docs secret-scan authorization-che
 
 .PHONY: authorization-check
 authorization-check:
-	docker run --rm -v "$(CURDIR):/app:ro" -w /app node:20-alpine node --test tests/Browser/authorization-continuation.check.cjs
+	docker run --rm -v "$(CURDIR):/app:ro" -w /app node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 node --test tests/Browser/authorization-continuation.check.cjs
 
 cleanup:
 	$(PRODUCTION) run --rm cleanup-scheduler php yii cleanup/run
 
 integration:
 	$(TEST_RUN) sh -lc "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && (SSO_OUTBOUND_HOST_ALLOWLIST=127.0.0.1 SSO_RATE_LIMIT_PER_MINUTE=1000 SSO_RATE_LIMIT_BURST=1000 php -S 127.0.0.1:8081 -t web web/router.php >/tmp/sso-php-integration.log 2>&1 &) && (php -S 127.0.0.1:8082 -t tests/Fixtures/backchannel_logout tests/Fixtures/backchannel_logout/router.php >/tmp/sso-php-backchannel.log 2>&1 &) && sleep 1 && SSO_TEST_BASE_URL=http://127.0.0.1:8081 SSO_TEST_BACKCHANNEL_URL=http://127.0.0.1:8082 php tests/Integration/oauth_flow.php || { status=$$?; cat /tmp/sso-php-integration.log /tmp/sso-php-backchannel.log; exit $$status; }"
+
+.PHONY: integration-rp integration-smtp
+integration-smtp:
+	$(TEST_RUN) sh -lc "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && sh scripts/ci/smtp.sh"
+
+integration-rp:
+	docker compose -f docker-compose.yml -f scripts/ci/rp.yml --profile test up -d --wait --build rp rp-app
+	docker compose -f docker-compose.yml -f scripts/ci/rp.yml --profile test exec -T rp-app php tests/Integration/oauth_client.php
 
 integration-client:
 	$(TEST_RUN) sh -lc "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && (SSO_ISSUER=http://127.0.0.1:8081 SSO_RATE_LIMIT_PER_MINUTE=1000 SSO_RATE_LIMIT_BURST=1000 php -S 127.0.0.1:8081 -t web web/router.php >/tmp/sso-php-client.log 2>&1 &) && sleep 1 && SSO_TEST_BASE_URL=http://127.0.0.1:8081 php tests/Integration/oauth_client.php || { status=$$?; cat /tmp/sso-php-client.log; exit $$status; }"

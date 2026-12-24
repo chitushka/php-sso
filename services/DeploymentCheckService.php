@@ -158,12 +158,14 @@ class DeploymentCheckService
             'pending_authorizations' => ['id', 'browser_hash', 'session_hash', 'step', 'params', 'expires_at'],
             'ldap_providers' => ['id', 'bind_password', 'enabled', 'created_at'],
             'users' => ['id', 'password_hash', 'mfa_secret', 'tokens_invalid_before', 'ldap_provider_id', 'ldap_subject', 'mfa_reenroll'],
-            'sessions' => ['id', 'user_id', 'token_hash', 'expires_at', 'revoked_at', 'auth_method', 'mfa_verified'],
+            'delivery_outbox' => ['id', 'payload', 'expires_at', 'available_at', 'lease', 'outcome'],
+            'session_clients' => ['session_id', 'client_id'],
+            'sessions' => ['id', 'user_id', 'token_hash', 'last_seen_at', 'expires_at', 'revoked_at', 'auth_method', 'mfa_verified'],
             'audit_logs' => ['id', 'actor_user_id', 'actor_type', 'actor_id', 'action', 'target_type', 'target_id'],
             'oauth_clients' => ['id', 'client_id', 'client_secret_hash', 'redirect_uris', 'backchannel_logout_uri'],
             'oauth_authorization_codes' => ['id', 'code_hash', 'code_challenge', 'nonce', 'used_at', 'auth_time', 'auth_method', 'mfa_verified'],
             'oidc_signing_keys' => ['id', 'kid', 'private_key_pem', 'status', 'expires_at'],
-            'refresh_tokens' => ['id', 'token_hash', 'family_id', 'rotated_at', 'revoked_at', 'auth_time', 'auth_method', 'mfa_verified'],
+            'refresh_tokens' => ['id', 'token_hash', 'session_id', 'family_expires_at', 'family_id', 'rotated_at', 'revoked_at', 'auth_time', 'auth_method', 'mfa_verified'],
             'login_attempts' => ['username', 'ip', 'attempts', 'locked_until'],
             'roles' => ['id', 'code'],
             'permissions' => ['id', 'code', 'resource', 'action'],
@@ -382,6 +384,7 @@ class DeploymentCheckService
     private function checkEncryptedSecrets(): array
     {
         $sources = [
+            ['delivery_outbox', 'id', 'payload'],
             ['ldap_providers', 'id', 'bind_password'],
             ['identity_providers', 'id', 'client_secret'],
             ['users', 'id', 'mfa_secret'],

@@ -97,12 +97,6 @@ parameters:
 			path: /app/models/OAuthClient.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$backchannel_logout_uri\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/models/OAuthClient.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$created_at\.$#'
 			identifier: property.notFound
 			count: 1
@@ -271,30 +265,6 @@ parameters:
 			path: /app/models/User.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$expires_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$purpose\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$token_hash\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AccountService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/AccountService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\User\:\:\$first_name\.$#'
 			identifier: property.notFound
 			count: 1
@@ -376,12 +346,6 @@ parameters:
 			message: '#^Access to an undefined property app\\models\\Session\:\:\$user_agent\.$#'
 			identifier: property.notFound
 			count: 1
-			path: /app/services/AuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\Session\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 2
 			path: /app/services/AuthService.php
 
 		-
@@ -703,30 +667,6 @@ parameters:
 			path: /app/services/MfaService.php
 
 		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$expires_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$purpose\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$token_hash\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/MfaService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OneTimeToken\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/MfaService.php
-
-		-
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$allow_loopback_redirects\.$#'
 			identifier: property.notFound
 			count: 1
@@ -736,12 +676,6 @@ parameters:
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$allowed_scopes\.$#'
 			identifier: property.notFound
 			count: 1
-			path: /app/services/OAuthClientService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$backchannel_logout_uri\.$#'
-			identifier: property.notFound
-			count: 2
 			path: /app/services/OAuthClientService.php
 
 		-
@@ -878,12 +812,6 @@ parameters:
 
 		-
 			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$allowed_scopes\.$#'
-			identifier: property.notFound
-			count: 1
-			path: /app/services/OAuthService.php
-
-		-
-			message: '#^Access to an undefined property app\\models\\OAuthClient\:\:\$backchannel_logout_uri\.$#'
 			identifier: property.notFound
 			count: 1
 			path: /app/services/OAuthService.php

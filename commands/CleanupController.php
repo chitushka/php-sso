@@ -25,6 +25,8 @@ class CleanupController extends Controller
         try {
             $retention = max(1, (int)(Yii::$app->params['auditRetentionDays'] ?? 365));
             $predicates = [
+                'metric_counters' => "metric_key LIKE 'metrics:http_inflight:%' AND updated_at < now() - interval '1 minute'",
+                'delivery_outbox' => "created_at < now() - interval '7 days'",
                 'pending_authorizations' => 'expires_at <= now()',
                 'sessions' => "expires_at < now() - interval '24 hours' OR revoked_at < now() - interval '24 hours'",
                 'oauth_authorization_codes' => "expires_at < now() - interval '1 hour'",

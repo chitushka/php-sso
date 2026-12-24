@@ -20,6 +20,7 @@ class OidcController extends ApiController
 
     public function actionUserinfo(): array
     {
+        Yii::$app->response->headers->set('WWW-Authenticate', 'Bearer realm="sso"');
         $auth = new AuthService();
         $authentication = $auth->authenticate(Yii::$app->request);
         if (!$authentication['user']) {
@@ -32,18 +33,18 @@ class OidcController extends ApiController
         $user = $authentication['user'];
 
         $scope = (string)($claims['scope'] ?? '');
-        $full = $scope === '';
+        Yii::$app->response->headers->remove('WWW-Authenticate');
         $scopes = array_filter(preg_split('/\s+/', trim($scope)));
         $data = [
             'sub' => $user->id,
         ];
 
-        if ($full || in_array('profile', $scopes, true)) {
+        if (in_array('profile', $scopes, true)) {
             $data['preferred_username'] = $user->username;
             $data['source'] = $user->source;
         }
 
-        if ($full || in_array('email', $scopes, true)) {
+        if (in_array('email', $scopes, true)) {
             $data['email'] = $user->email;
         }
 

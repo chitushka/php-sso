@@ -16,6 +16,11 @@ final class PasswordHasher
         return password_hash($value, PASSWORD_ARGON2ID, self::OPTIONS);
     }
 
+    public static function needsRehash(string $encoded): bool
+    {
+        return password_needs_rehash($encoded, PASSWORD_ARGON2ID, self::OPTIONS);
+    }
+
     public static function verify(string $value, string $encoded): bool
     {
         return password_verify($value, $encoded);

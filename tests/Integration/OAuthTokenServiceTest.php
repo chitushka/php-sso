@@ -88,7 +88,7 @@ class OAuthTokenServiceTest extends TestCase
         $this->assertNotEmpty($token['data']['access_token']);
         $this->assertNotEmpty($token['data']['refresh_token']);
         $accessClaims = $this->jwtPayload($token['data']['access_token']);
-        $this->assertSame($this->username . '@example.test', $accessClaims['email']);
+        $this->assertArrayNotHasKey('email', $accessClaims);
         $this->assertSame('local', $accessClaims['source']);
         $this->assertSame(Yii::$app->params['issuer'], $accessClaims['iss']);
         $this->assertSame(Yii::$app->params['apiAudience'], $accessClaims['aud']);
@@ -599,6 +599,83 @@ class OAuthTokenServiceTest extends TestCase
         $this->assertFalse($access['data']['active']);
         $this->assertTrue($refresh->isSuccess());
         $this->assertFalse($refresh['data']['active']);
+    }
+
+    public function testOpenidOnlyOmitsProfileAndEmailClaims(): void
+    {
+        $flow = $this->issueAuthorizationCodeToken(true, 'openid', 'minimal-scope');
+        foreach (['id_token', 'access_token'] as $name) {
+            $claims = $this->jwtPayload($flow['token']['data'][$name]);
+            foreach (['email', 'username', 'preferred_username', 'attributes', 'source'] as $field) {
+                $this->assertArrayNotHasKey($field, $claims);
+            }
+        }
+    }
+
+    public function testBackchannelRetryKeepsLogoutIdAndDoesNotBlockRevocation(): void
+    {
+        $flow = $this->issueAuthorizationCodeToken();
+        $db = Yii::$app->db;
+        $db->createCommand()->update('oauth_clients', [
+            'backchannel_logout_uri' => 'https://rp.example.test/logout',
+        ], ['client_id' => $flow['client_id']])->execute();
+        (new AuthService())->revokeAllSessions(\app\models\User::findOne($this->userId));
+        $this->assertSame(1, $this->revokedRefreshTokenCount($flow['client_id']));
+        $http = $this->createMock(\app\services\OutboundHttpService::class);
+        $ids = [];
+        $http->expects($this->exactly(2))->method('request')->willReturnCallback(
+            function ($uri, $method, $body) use (&$ids) {
+                parse_str($body, $params);
+                $ids[] = $this->jwtPayload($params['logout_token'])['jti'];
+                return count($ids) === 1 ? null : '';
+            }
+        );
+        $worker = new \app\services\DeliveryOutbox(null, $http);
+        $this->assertTrue($worker->processOne());
+        $db->createCommand("UPDATE delivery_outbox SET available_at = now() WHERE user_id = :id", [
+            ':id' => $this->userId,
+        ])->execute();
+        $this->assertTrue($worker->processOne());
+        $this->assertSame($ids[0], $ids[1]);
+        $this->assertSame('delivered', $db->createCommand(
+            'SELECT outcome FROM delivery_outbox WHERE user_id = :id', [':id' => $this->userId]
+        )->queryScalar());
+    }
+
+    public function testRefreshRacingLogoutCannotRestoreAccess(): void
+    {
+        $flow = $this->issueAuthorizationCodeToken();
+        $results = $this->runConcurrentWorkers([
+            ['oauth-refresh', $flow['client_id'], $flow['client_secret'], $flow['token']['data']['refresh_token']],
+            ['revoke-all', $this->userId],
+        ]);
+        $this->assertContains($results[0], ['success', 'invalid_grant']);
+        $this->assertSame('success', $results[1]);
+        $this->assertSame($this->refreshTokenCount($flow['client_id']), $this->revokedRefreshTokenCount($flow['client_id']));
+    }
+
+    public function testGlobalLogoutQueuesAllClientsAndRevokesTheirGrants(): void
+    {
+        $first = $this->issueAuthorizationCodeToken(true);
+        $second = $this->issueAuthorizationCodeToken(true);
+        $db = Yii::$app->db;
+        $db->createCommand()->update('oauth_clients', [
+            'backchannel_logout_uri' => 'https://rp.example.test/logout',
+        ], ['client_id' => [$first['client_id'], $second['client_id']]])->execute();
+        $db->createCommand()->update('refresh_tokens', ['revoked_at' => new \yii\db\Expression('now()')], [
+            'client_id' => $first['client_id'],
+        ])->execute();
+        $auth = new AuthService();
+        $auth->revokeAllSessions(\app\models\User::findOne($this->userId));
+        $auth->revokeAllSessions(\app\models\User::findOne($this->userId));
+        $this->assertSame(2, (int)$db->createCommand(
+            "SELECT count(*) FROM delivery_outbox WHERE user_id = :user AND kind = 'logout'",
+            [':user' => $this->userId]
+        )->queryScalar());
+        foreach ([$first, $second] as $flow) {
+            $this->assertSame(1, $this->revokedRefreshTokenCount($flow['client_id']));
+            $this->assertNull($auth->currentUser($this->bearerRequest($flow['token']['data']['access_token'])));
+        }
     }
 
     private function issueAuthorizationCodeToken(

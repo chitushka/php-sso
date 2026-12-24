@@ -29,7 +29,9 @@ class MetricsService
     public function begin(): void
     {
         ApplicationRuntime::setState('metricsStartedAt', microtime(true));
-        $this->increment(self::KEY_INFLIGHT, 1);
+        $key = self::KEY_INFLIGHT . ':' . bin2hex(random_bytes(16));
+        ApplicationRuntime::setState('inflightKey', $key);
+        $this->increment($key, 1);
     }
 
     public function end(Request $request, Response $response): void
@@ -159,8 +161,17 @@ class MetricsService
             }
         }
 
+        $lines[] = '# TYPE sso_signing_keys_active gauge';
+        $lines[] = 'sso_signing_keys_active ' . (int)ApplicationRuntime::db()->createCommand(
+            "SELECT count(*) FROM oidc_signing_keys WHERE status = 'active'"
+        )->queryScalar();
         $lines[] = '# TYPE sso_http_inflight gauge';
-        $lines[] = 'sso_http_inflight ' . max(0, (int)$this->value(self::KEY_INFLIGHT));
+        $count = ApplicationRuntime::db()->createCommand(
+            "SELECT count(*) FROM metric_counters WHERE metric_key LIKE :prefix
+             AND updated_at > clock_timestamp() - interval '60 seconds'",
+            [':prefix' => self::KEY_INFLIGHT . ':%']
+        )->queryScalar();
+        $lines[] = 'sso_http_inflight ' . (int)$count;
         $lines[] = '# TYPE sso_http_requests_processed_total counter';
         $lines[] = 'sso_http_requests_processed_total ' . (int)$this->value(self::KEY_TOTAL);
 
@@ -185,6 +196,8 @@ class MetricsService
             'cleanup_last_success_timestamp_seconds',
             'cleanup_duration_seconds',
             'cleanup_rows_deleted',
+            'outbox_oldest_seconds',
+            'outbox_failed',
             ] as $gauge
         ) {
             $lines[] = '# TYPE sso_' . $gauge . ' gauge';
@@ -224,13 +237,10 @@ class MetricsService
 
     private function decrementInflight(): void
     {
-        // Отдельный UPDATE не создаёт отрицательную EXCLUDED-строку и сохраняет DB CHECK invariant.
-        ApplicationRuntime::db()->createCommand(
-            'UPDATE metric_counters
-             SET metric_value = GREATEST(metric_value - 1, 0), updated_at = now()
-             WHERE metric_key = :key',
-            [':key' => self::KEY_INFLIGHT]
-        )->execute();
+        $key = ApplicationRuntime::state('inflightKey', '');
+        if ($key !== '') {
+            ApplicationRuntime::db()->createCommand()->delete('metric_counters', ['metric_key' => $key])->execute();
+        }
     }
 
     private function value(string $key): float

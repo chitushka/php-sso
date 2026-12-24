@@ -74,6 +74,36 @@ class OAuthController extends ApiController
         'enabled' => 'bool',
     ];
 
+    public function beforeAction($action)
+    {
+        if (!parent::beforeAction($action)) {
+            return false;
+        }
+        $request = Yii::$app->request;
+        $form = in_array($action->id, ['token', 'revoke', 'introspect'], true);
+        if (!$form && $action->id !== 'authorize') {
+            return true;
+        }
+        if ($form && strtolower(trim(explode(';', (string)$request->contentType)[0])) !== 'application/x-www-form-urlencoded') {
+            Yii::$app->response->data = $this->oauthError(400, 'invalid_request', 'form encoding required');
+            return false;
+        }
+        $raw = $form ? $request->rawBody : $request->queryString;
+        $seen = [];
+        foreach (explode('&', $raw) as $pair) {
+            $name = urldecode(explode('=', $pair, 2)[0]);
+            if ($name === '') {
+                continue;
+            }
+            if (!preg_match('/^[a-zA-Z0-9_-]+$/D', $name) || isset($seen[$name])) {
+                Yii::$app->response->data = $this->oauthError(400, 'invalid_request', 'ambiguous parameter');
+                return false;
+            }
+            $seen[$name] = true;
+        }
+        return true;
+    }
+
     public function actionListClients(): array
     {
         $auth = $this->requirePermission('oauth_clients', 'read');

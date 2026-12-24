@@ -7,6 +7,7 @@ use yii\db\Connection;
 class SecretKeyRotationService
 {
     private const SOURCES = [
+        ['delivery_outbox', 'id', 'payload'],
         ['ldap_providers', 'id', 'bind_password'],
         ['identity_providers', 'id', 'client_secret'],
         ['users', 'id', 'mfa_secret'],

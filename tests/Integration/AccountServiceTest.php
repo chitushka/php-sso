@@ -223,6 +223,154 @@ class AccountServiceTest extends TestCase
         $this->assertSame(1, $this->auditCount('profile_updated'));
     }
 
+    public function testConcurrentPasswordChangesInvalidateOutstandingLinks(): void
+    {
+        $this->insertOneTimeToken(OneTimeToken::PURPOSE_PASSWORD_RESET, 'old-link');
+        $results = $this->runConcurrentWorkers([
+            ['password-change', $this->userId, 'old-password-123', 'new-password-one-123'],
+            ['password-change', $this->userId, 'old-password-123', 'new-password-two-123'],
+        ]);
+        sort($results);
+        $this->assertSame(['200', '400'], $results);
+        $this->assertSame(1, $this->auditCount('password_changed'));
+        $this->assertSame(400, (new AccountService())->resetPassword('old-link', 'other-password-123')['status']);
+    }
+
+    public function testResetRacesWithBlockingAndEmailChange(): void
+    {
+        foreach (['email' => 'changed@example.test', 'status' => User::STATUS_BLOCKED] as $field => $value) {
+            $this->insertOneTimeToken(OneTimeToken::PURPOSE_PASSWORD_RESET, $field);
+            $results = $this->runConcurrentWorkers([
+                ['password-reset', $field, 'new-password-123'],
+                ['account-update', $this->userId, $field, $value],
+            ]);
+            $this->assertSame('200', $results[1]);
+            $this->assertContains($results[0], ['200', '400']);
+            $this->assertSame($value, User::findOne($this->userId)->{$field});
+            $this->assertSame(400, (new AccountService())->resetPassword($field, 'other-password-123')['status']);
+        }
+    }
+
+    public function testProfileAndResetRollBackOnAuditFailure(): void
+    {
+        $db = Yii::$app->db;
+        $user = User::findOne($this->userId);
+        $this->insertOneTimeToken(OneTimeToken::PURPOSE_PASSWORD_RESET, 'retry-link');
+        $db->createCommand("ALTER TABLE audit_logs ADD CONSTRAINT test_audit_failure
+            CHECK (action NOT IN ('profile_updated', 'password_reset_completed')) NOT VALID")->execute();
+        try {
+            $service = new AccountService();
+            $this->assertSame(500, $service->updateProfile($user, ['first_name' => 'Changed'])['status']);
+            $this->assertSame(500, $service->resetPassword('retry-link', 'new-password-123')['status']);
+            $current = User::findOne($this->userId);
+            $this->assertSame($user->first_name, $current->first_name);
+            $this->assertSame($user->password_hash, $current->password_hash);
+            $this->assertSame(0, $this->usedTokenCount(OneTimeToken::PURPOSE_PASSWORD_RESET));
+        } finally {
+            $db->createCommand('ALTER TABLE audit_logs DROP CONSTRAINT test_audit_failure')->execute();
+        }
+    }
+
+    public function testRecoveryRepliesDoNotExposeAccountStatus(): void
+    {
+        $service = new AccountService();
+        $db = Yii::$app->db;
+        $service->forgotPassword('unknown-' . $this->username);
+        $db->createCommand()->update('users', ['status' => 'blocked'], ['id' => $this->userId])->execute();
+        $service->forgotPassword($this->username);
+        $providerId = $db->createCommand(
+            "INSERT INTO ldap_providers(name,host,bind_dn,bind_password,base_dn,enabled)
+             VALUES (:name,'ldap.example.test','cn=admin','','dc=example,dc=test',false) RETURNING id",
+            [':name' => $this->username]
+        )->queryScalar();
+        try {
+            $db->createCommand()->update('users', [
+                'status' => 'active', 'source' => 'ldap', 'password_hash' => null,
+                'ldap_provider_id' => $providerId, 'ldap_dn' => 'uid=fixture,dc=example,dc=test',
+            ], ['id' => $this->userId])->execute();
+            $service->forgotPassword($this->username);
+        } finally {
+            $db->createCommand()->update('users', [
+                'source' => 'local', 'password_hash' => password_hash('old-password-123', PASSWORD_DEFAULT),
+                'ldap_provider_id' => null, 'ldap_dn' => null,
+            ], ['id' => $this->userId])->execute();
+            $db->createCommand()->delete('ldap_providers', ['id' => $providerId])->execute();
+        }
+        $this->assertSame(0, $this->auditCount('password_reset_requested'));
+        $this->assertSame(0, (int)$db->createCommand(
+            'SELECT count(*) FROM delivery_outbox WHERE user_id = :id', [':id' => $this->userId]
+        )->queryScalar());
+    }
+
+    public function testExpiredLeaseRetriesSameLinkAndExpiredTokenCancelsDelivery(): void
+    {
+        $service = new AccountService();
+        $service->forgotPassword($this->username);
+        $db = Yii::$app->db;
+        $mail = $this->createMock(\app\services\MailService::class);
+        $mail->expects($this->once())->method('send')->willReturn(true);
+        $outbox = new \app\services\DeliveryOutbox($mail);
+        $db->createCommand(
+            "UPDATE delivery_outbox SET lease = gen_random_uuid(), attempts = 1,
+                available_at = now() - interval '1 second' WHERE user_id = :id",
+            [':id' => $this->userId]
+        )->execute();
+        $this->assertTrue($outbox->processOne());
+        $this->assertSame(2, (int)$db->createCommand(
+            'SELECT attempts FROM delivery_outbox WHERE user_id = :id', [':id' => $this->userId]
+        )->queryScalar());
+        $db->createCommand(
+            "UPDATE delivery_outbox SET created_at = now() - interval '2 minutes' WHERE user_id = :id",
+            [':id' => $this->userId]
+        )->execute();
+        $service->forgotPassword($this->username);
+        $db->createCommand(
+            "UPDATE one_time_tokens SET expires_at = now() - interval '1 second' WHERE user_id = :id",
+            [':id' => $this->userId]
+        )->execute();
+        $this->assertTrue($outbox->processOne());
+        $this->assertSame('cancelled', $db->createCommand(
+            'SELECT outcome FROM delivery_outbox WHERE user_id = :id ORDER BY created_at DESC LIMIT 1',
+            [':id' => $this->userId]
+        )->queryScalar());
+    }
+
+    public function testOutboxRetryAndRevocation(): void
+    {
+        $service = new AccountService();
+        $service->forgotPassword($this->username);
+        $service->forgotPassword($this->username);
+        $db = Yii::$app->db;
+        $row = $db->createCommand('SELECT * FROM delivery_outbox WHERE user_id = :id', [
+            ':id' => $this->userId,
+        ])->queryOne();
+        $this->assertStringStartsWith('enc:v1:', $row['payload']);
+        $this->assertStringNotContainsString($this->username, $row['payload']);
+        $this->assertSame(1, $this->auditCount('password_reset_requested'));
+        $mail = $this->createMock(\app\services\MailService::class);
+        $mail->expects($this->exactly(2))->method('send')->willReturnOnConsecutiveCalls(false, true);
+        $outbox = new \app\services\DeliveryOutbox($mail);
+        $this->assertTrue($outbox->processOne());
+        $this->assertFalse($outbox->processOne());
+        $db->createCommand("UPDATE delivery_outbox SET available_at = now() WHERE id = :id", [
+            ':id' => $row['id'],
+        ])->execute();
+        $this->assertTrue($outbox->processOne());
+        $this->assertSame('delivered', $db->createCommand(
+            'SELECT outcome FROM delivery_outbox WHERE id = :id AND payload IS NULL', [':id' => $row['id']]
+        )->queryScalar());
+        $db->createCommand("UPDATE delivery_outbox SET created_at = now() - interval '2 minutes' WHERE id = :id", [
+            ':id' => $row['id'],
+        ])->execute();
+        $service->forgotPassword($this->username);
+        OneTimeToken::deleteAll(['user_id' => $this->userId]);
+        $this->assertTrue($outbox->processOne());
+        $this->assertSame('cancelled', $db->createCommand(
+            'SELECT outcome FROM delivery_outbox WHERE user_id = :id ORDER BY created_at DESC LIMIT 1',
+            [':id' => $this->userId]
+        )->queryScalar());
+    }
+
     private function insertOneTimeToken(string $purpose, string $token): void
     {
         Yii::$app->db->createCommand(

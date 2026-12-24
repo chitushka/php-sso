@@ -50,7 +50,7 @@ class AuthService
             return $this->failure('login_rate_limited', 'too many failed attempts, try again later', 429);
         }
 
-        if ($password === '') {
+        if ($password === '' || strlen($password) > 512 || strpos($password, "\0") !== false) {
             $this->registerLoginFailure($login, $ip);
             return $this->failure('invalid_credentials', 'invalid credentials', 401);
         }
@@ -58,15 +58,31 @@ class AuthService
         $user = User::findOne(['username' => $login]);
 
         if ($user && $user->source === User::SOURCE_LOCAL) {
-            if ($user->status !== User::STATUS_ACTIVE || !$user->password_hash) {
-                return $this->failure('invalid_credentials', 'invalid credentials', 401);
+            if (!$user->password_hash) {
+                PasswordHasher::hash($password);
             }
-            if (!PasswordHasher::verify($password, (string)$user->password_hash)) {
+            if (
+                !$user->password_hash || !PasswordHasher::verify($password, $user->password_hash)
+                || $user->status !== User::STATUS_ACTIVE
+            ) {
                 $this->registerLoginFailure($login, $ip);
                 return $this->failure('invalid_credentials', 'invalid credentials', 401);
             }
+            if (PasswordHasher::needsRehash($user->password_hash)) {
+                $hash = PasswordHasher::hash($password);
+                $changed = User::updateAll(['password_hash' => $hash], [
+                    'id' => $user->id, 'password_hash' => $user->password_hash, 'status' => User::STATUS_ACTIVE,
+                ]);
+                if (!$changed) {
+                    return $this->failure('invalid_credentials', 'invalid credentials', 401);
+                }
+                $user->password_hash = $hash;
+            }
         } else {
             $user = $this->ldap->authenticate($login, $password);
+            if (!$user) {
+                PasswordHasher::hash($password);
+            }
             $this->metrics->event('ldap', $user ? 'success' : 'failure');
         }
 
@@ -84,10 +100,22 @@ class AuthService
 
     private function finishLogin(User $user, Request $request, string $method): ServiceResult
     {
-        if ($this->mfa->required($user)) {
-            return ServiceResult::success($this->mfa->createLoginChallenge($user, $method, !$user->mfa_enabled));
-        }
-        return $this->issueLogin($user, $request, $method, false);
+        return ApplicationRuntime::db()->transaction(function () use ($user, $request, $method) {
+            $current = AccountCredentials::lock($user->id);
+            if (
+                !$current || $current->status !== User::STATUS_ACTIVE
+                || $current->tokens_invalid_before !== $user->tokens_invalid_before
+                || $current->password_hash !== $user->password_hash || $current->source !== $user->source
+            ) {
+                return $this->failure('login_changed', 'authentication changed', 401);
+            }
+            if ($this->mfa->required($current)) {
+                return ServiceResult::success(
+                    $this->mfa->createLoginChallenge($current, $method, !$current->mfa_enabled)
+                );
+            }
+            return $this->issueLogin($current, $request, $method, false);
+        });
     }
 
     public function verifyMfaLogin(array $body, Request $request): ServiceResult
@@ -141,7 +169,11 @@ class AuthService
         $sessionToken = $this->randomToken();
         $csrfToken = $this->randomToken();
         $now = $this->clock->now()->getTimestamp();
-        $sessionExpiresAt = $now + (int)ApplicationRuntime::param('sessionTtl');
+        $ttl = (int)ApplicationRuntime::param('sessionTtl');
+        if ((new AdminInvariantService())->userIsActiveAdmin($user->id)) {
+            $ttl = min($ttl, 28800);
+        }
+        $sessionExpiresAt = $now + $ttl;
         $session = new Session();
         $session->auth_method = $method;
         $session->mfa_verified = $verified;
@@ -176,18 +208,13 @@ class AuthService
             return $this->failure('session_create_failed', 'failed to create session', 500);
         }
 
-        $issuedAt = $now;
-        if ($user->tokens_invalid_before) {
-            $issuedAt = max($issuedAt, strtotime((string)$user->tokens_invalid_before) + 1);
-        }
-
-        $jwt = $this->issueAccessToken($user, $issuedAt, $now, $verified);
+        $jwt = $this->issueAccessToken($user, $now, $now, $verified);
 
         return ServiceResult::success([
             'access_token' => $jwt,
             'access_token_expires_at' => gmdate(
                 'Y-m-d\\TH:i:s\\Z',
-                $issuedAt + (int)ApplicationRuntime::param('accessTokenTtl')
+                $now + (int)ApplicationRuntime::param('accessTokenTtl')
             ),
             'session_expires_at' => gmdate('Y-m-d\\TH:i:s\\Z', $sessionExpiresAt),
             'csrf_token' => $csrfToken,
@@ -226,10 +253,6 @@ class AuthService
         bool $verified = false
     ): string {
         $issuedAt = $issuedAt ?? $this->clock->now()->getTimestamp();
-        if ($user->tokens_invalid_before) {
-            $issuedAt = max($issuedAt, strtotime((string)$user->tokens_invalid_before) + 1);
-        }
-
         return $this->jwt->issue($user->id, [
             'iss' => ApplicationRuntime::param('issuer'),
             'aud' => ApplicationRuntime::param('apiAudience'),
@@ -238,6 +261,7 @@ class AuthService
             'email' => $user->email,
             'source' => $user->source,
             'auth_time' => $authTime ?? $issuedAt,
+            'credential_version' => (string)$user->tokens_invalid_before,
             'mfa_verified' => $verified,
         ], null, $issuedAt);
     }
@@ -300,8 +324,9 @@ class AuthService
         }
 
         if (
-            $user->tokens_invalid_before
-            && ($claims['iat'] ?? 0) <= strtotime($user->tokens_invalid_before)
+            array_key_exists('credential_version', $claims)
+                ? $claims['credential_version'] !== (string)$user->tokens_invalid_before
+                : ($user->tokens_invalid_before && ($claims['iat'] ?? 0) <= strtotime($user->tokens_invalid_before))
         ) {
             return ['user' => null, 'claims' => null, 'error' => 'token revoked'];
         }
@@ -385,16 +410,33 @@ class AuthService
         }
         $user = User::findOne(['id' => $session->user_id, 'status' => User::STATUS_ACTIVE]);
 
-        if ($user && $this->mfa->required($user) && !$session->mfa_verified) {
+        if (!$user || ($this->mfa->required($user) && !$session->mfa_verified)) {
             return null;
         }
-        return $user ? [
+        $idle = (int)ApplicationRuntime::param('sessionIdleTtl');
+        $absolute = (int)ApplicationRuntime::param('sessionTtl');
+        if ((new AdminInvariantService())->userIsActiveAdmin($user->id)) {
+            $idle = min($idle, 900);
+            $absolute = min($absolute, 28800);
+        }
+        $updated = ApplicationRuntime::db()->createCommand(
+            'UPDATE sessions SET last_seen_at = clock_timestamp()
+             WHERE id = :id AND revoked_at IS NULL AND expires_at > clock_timestamp()
+               AND last_seen_at > clock_timestamp() - make_interval(secs => :idle)
+               AND created_at > clock_timestamp() - make_interval(secs => :absolute)',
+            [':id' => $session->id, ':idle' => $idle, ':absolute' => $absolute]
+        )->execute();
+        if (!$updated) {
+            return null;
+        }
+        return [
             'user' => $user,
+            'session_id' => $session->id,
             'created_at' => $session->created_at,
             'auth_method' => $session->auth_method ?? $user->source,
             'mfa_verified' => (bool)$session->mfa_verified,
             'auth_time' => strtotime((string)$session->getAttribute('created_at')),
-        ] : null;
+        ];
     }
 
     public function logout(string $sessionToken): void
@@ -405,6 +447,10 @@ class AuthService
 
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            $owner = Session::findOne(['token_hash' => hash('sha256', $sessionToken)]);
+            if ($owner) {
+                AccountCredentials::lock($owner->user_id);
+            }
             $session = ApplicationRuntime::db()->createCommand(
                 'SELECT id, user_id FROM sessions
                  WHERE token_hash = :token_hash AND revoked_at IS NULL
@@ -413,6 +459,7 @@ class AuthService
             )->queryOne();
             if ($session) {
                 Session::updateAll(['revoked_at' => new Expression('now()')], ['id' => $session['id'], 'revoked_at' => null]);
+                AccountCredentials::revokeSessionGrants($session['id']);
                 AuditService::record((string)$session['user_id'], 'logout', 'user', (string)$session['user_id']);
             }
             $transaction->commit();
@@ -430,6 +477,9 @@ class AuthService
             ->select(['id', 'user_id', 'ip', 'user_agent', 'expires_at', 'created_at'])
             ->where(['user_id' => $userId, 'revoked_at' => null])
             ->andWhere(['>', 'expires_at', new Expression('now()')])
+            ->andWhere(['>', 'last_seen_at', new Expression('clock_timestamp() - make_interval(secs => :idle)', [
+                ':idle' => (int)ApplicationRuntime::param('sessionIdleTtl'),
+            ])])
             ->orderBy(['created_at' => SORT_DESC])
             ->asArray()
             ->all();
@@ -445,12 +495,14 @@ class AuthService
     {
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            AccountCredentials::lock($userId);
             $updated = Session::updateAll(['revoked_at' => new Expression('now()')], [
                 'id' => $sessionId,
                 'user_id' => $userId,
                 'revoked_at' => null,
             ]);
             if ($updated > 0) {
+                AccountCredentials::revokeSessionGrants($sessionId);
                 AuditService::record($userId, 'session_revoked', 'session', $sessionId);
             }
             $transaction->commit();
@@ -467,11 +519,7 @@ class AuthService
     {
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
-            Session::updateAll(['revoked_at' => new Expression('now()')], ['user_id' => $user->id, 'revoked_at' => null]);
-            $user->tokens_invalid_before = new Expression('now()');
-            if (!$user->save(false, ['tokens_invalid_before'])) {
-                throw new \RuntimeException('failed to revoke user tokens');
-            }
+            AccountCredentials::revoke($user);
             AuditService::record($user->id, 'sessions_revoked_all', 'user', $user->id);
             $transaction->commit();
         } catch (\Throwable $exception) {

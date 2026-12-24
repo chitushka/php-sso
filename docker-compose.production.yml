@@ -33,6 +33,15 @@ services:
       - ldap-ca
       - source: runtime-url
         target: database-url
+  delivery-worker:
+    environment: *runtime
+    secrets:
+      - jwt-secret
+      - encryption-key
+      - postgres-ca
+      - ldap-ca
+      - source: runtime-url
+        target: database-url
   migrate:
     environment: *runtime
     secrets:

@@ -494,6 +494,64 @@ class AuthServiceTest extends TestCase
         $this->assertSame(0, $this->loginAttemptCount());
     }
 
+    public function testAbandonedInflightLeaseExpires(): void
+    {
+        $db = Yii::$app->db;
+        $metrics = new \app\services\MetricsService();
+        $transaction = $db->beginTransaction();
+        try {
+            $db->createCommand("DELETE FROM metric_counters WHERE metric_key LIKE 'metrics:http_inflight:%'")->execute();
+            $metrics->begin();
+            $this->assertStringContainsString("sso_http_inflight 1\n", $metrics->expose());
+            $db->createCommand(
+                "UPDATE metric_counters SET updated_at = clock_timestamp() - interval '61 seconds'
+                 WHERE metric_key LIKE 'metrics:http_inflight:%'"
+            )->execute();
+            $this->assertStringContainsString("sso_http_inflight 0\n", $metrics->expose());
+        } finally {
+            $transaction->rollBack();
+        }
+    }
+
+    public function testRateLimitDoesNotExpireBeforeFullRefill(): void
+    {
+        $params = Yii::$app->params;
+        Yii::$app->params['rateLimitPerMinute'] = 1;
+        Yii::$app->params['rateLimitBurst'] = 10;
+        $request = $this->request();
+        $request->setRawBody(json_encode(['username' => $this->username]));
+        $service = new \app\services\RateLimitService();
+        $key = hash('sha256', 'auth/login|subject|' . $this->username);
+        try {
+            $this->assertTrue($service->check('auth/login', $request)['allowed']);
+            $ttl = Yii::$app->db->createCommand(
+                'SELECT extract(epoch FROM expires_at - clock_timestamp()) FROM rate_limit_buckets WHERE bucket_key = :key',
+                [':key' => $key]
+            )->queryScalar();
+            $this->assertGreaterThan(590, (float)$ttl);
+        } finally {
+            Yii::$app->params = $params;
+            Yii::$app->db->createCommand()->delete('rate_limit_buckets', [
+                'bucket_key' => [$key, hash('sha256', 'auth/login|ip|' . $request->userIP)],
+            ])->execute();
+        }
+    }
+
+    public function testIdleSessionCannotBeRevived(): void
+    {
+        $auth = new AuthService();
+        $login = $auth->login([
+            'username' => $this->username, 'password' => 'correct-password-123',
+        ], $this->request());
+        $cookie = $login->metadata['cookie']->value;
+        Yii::$app->db->createCommand(
+            "UPDATE sessions SET last_seen_at = now() - interval '2 days' WHERE user_id = :id",
+            [':id' => $this->userId]
+        )->execute();
+        $this->assertNull($auth->userBySession($cookie));
+        $this->assertNull($auth->userBySession($cookie));
+    }
+
     public function testRevokeAllRejectsOldJwtAndAllowsImmediateRelogin(): void
     {
         $service = new AuthService();
@@ -517,8 +575,11 @@ class AuthServiceTest extends TestCase
         $this->assertSame($this->userId, $service->currentUser($newTokenRequest)->id);
 
         $claims = $service->currentClaims($newTokenRequest);
-        $cutoff = strtotime((string)User::findOne(['id' => $this->userId])->tokens_invalid_before);
-        $this->assertGreaterThan($cutoff, $claims['iat']);
+        $cutoff = User::findOne(['id' => $this->userId])->tokens_invalid_before;
+        $this->assertSame($cutoff, $claims['credential_version']);
+        $this->assertLessThanOrEqual(time(), $claims['iat']);
+        $service->revokeAllSessions(User::findOne(['id' => $this->userId]));
+        $this->assertNull($service->currentUser($newTokenRequest));
     }
 
     public function testConcurrentLogoutAndRevokeAllAreIdempotent(): void

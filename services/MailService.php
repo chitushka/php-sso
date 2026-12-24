@@ -26,8 +26,8 @@ class MailService
 
         $username = (string)ApplicationRuntime::param('smtpUsername', '');
         $startTls = (bool)ApplicationRuntime::param('smtpStartTls', false);
-        if ($username !== '' && !$startTls) {
-            Yii::warning('smtp credentials require STARTTLS', 'mail');
+        if (($username !== '' || ApplicationRuntime::param('environment') === 'prod') && !$startTls) {
+            Yii::warning('smtp delivery requires STARTTLS', 'mail');
             (new MetricsService())->event('mail', 'failure');
             return false;
         }

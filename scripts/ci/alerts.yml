@@ -1,0 +1,51 @@
+groups:
+  - name: sso
+    rules:
+      - alert: SsoUnavailable
+        expr: up{job="sso"} == 0 or absent(up{job="sso"})
+        for: 2m
+        labels: {severity: critical}
+      - alert: SsoErrors
+        expr: sum(rate(sso_http_requests_total{status=~"5.."}[5m])) / sum(rate(sso_http_requests_total[5m])) > 0.001
+        for: 5m
+        labels: {severity: critical}
+      - alert: SsoLatency
+        expr: histogram_quantile(0.95, sum by (route,le) (rate(sso_http_request_duration_seconds_bucket{route=~"/api/v1/auth/login|/oauth2/token|/oauth2/authorize"}[5m]))) > 1
+        for: 5m
+        labels: {severity: warning}
+      - alert: SsoSaturation
+        expr: sso_http_inflight >= 4
+        for: 2m
+        labels: {severity: warning}
+      - alert: SsoCleanupStale
+        expr: time() - sso_cleanup_last_success_timestamp_seconds > 7200
+        for: 5m
+        labels: {severity: warning}
+      - alert: SsoDelivery
+        expr: sso_outbox_oldest_seconds > 300 or sso_outbox_failed > 0
+        for: 2m
+        labels: {severity: warning}
+      - alert: SsoExternalFailure
+        expr: sum by (family) (increase(sso_events_total{family=~"mail|ldap|provider",outcome="failure"}[5m])) > 10
+        for: 5m
+        labels: {severity: warning}
+      - alert: SsoDatabaseConnections
+        expr: sum(pg_stat_database_numbackends) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: {severity: warning}
+      - alert: SsoDatabaseLocks
+        expr: sum(pg_locks_count{mode="access_exclusive"}) > 0
+        for: 5m
+        labels: {severity: warning}
+      - alert: SsoDiskSpace
+        expr: node_filesystem_avail_bytes{mountpoint="/var/lib/postgresql"} / node_filesystem_size_bytes{mountpoint="/var/lib/postgresql"} < 0.15
+        for: 5m
+        labels: {severity: critical}
+      - alert: SsoCertificateExpiry
+        expr: probe_ssl_earliest_cert_expiry{job="sso-tls"} - time() < 1209600
+        for: 5m
+        labels: {severity: warning}
+      - alert: SsoSigningKey
+        expr: sso_signing_keys_active != 1
+        for: 2m
+        labels: {severity: critical}

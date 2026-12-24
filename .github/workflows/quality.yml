@@ -1,6 +1,8 @@
 name: Quality gate
 
 on:
+  schedule:
+    - cron: '15 4 * * 1'
   workflow_dispatch:
   pull_request:
   push:
@@ -18,24 +20,32 @@ jobs:
       matrix:
         include:
           - php: '7.4'
+            digest: 3ac7c8c74b2b047c7cb273469d74fc0d59b857aa44043e6ea6a0084372811d5b
             debian: bullseye
           - php: '8.0'
+            digest: b07b8df17506cdb370945d942c5f12356af2d078005ded8b195f7e17129de9d1
             debian: bullseye
           - php: '8.1'
+            digest: e3893eeb8f6fb719b6efa7e011e76a65cb1322054226250cedac1138b406aba4
             debian: bookworm
           - php: '8.2'
+            digest: 413e89b2eb1acdc34b5fa58b75af4095e1b6a9d3f27e583509b3791b6ab55cf7
             debian: bookworm
           - php: '8.3'
+            digest: 9fb1ae5da3e6593cf37d1194317f3334325f5fbd8f75f7c6d9dba6467e1ceba5
             debian: bookworm
           - php: '8.4'
+            digest: 43e1ac38217031dbbecae60e84ccf8593722031559178d199bf56adb0145d5d0
             debian: bookworm
           - php: '8.5'
+            digest: 7ee47e005c25ffcc7df2d82b3fd6f9f49dd37abadfda293d6550d5a654f45330
             debian: bookworm
     env:
+      PHP_DIGEST: ${{ matrix.digest }}
       PHP_VERSION: ${{ matrix.php }}
       PHP_DEBIAN_SUITE: ${{ matrix.debian }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build and validate runtime
         run: make build build-test runtime-check
       - name: Verify dependencies, syntax, database and HTTP flows
@@ -45,28 +55,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build production and test images
         run: make build build-test runtime-check
       - name: Check tracked files and every image layer
         run: sh scripts/ci/image_secrets.sh
       - name: TLS, roles, bootstrap and authenticated smoke
         run: sh scripts/ci/secure-stack.sh
+      - name: Check alert rules
+        run: docker run --rm -e SSO_ENV=test -v "$PWD/scripts/ci:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 test rules alerts.test.yml
       - name: Static quality and repository checks
         run: make quality
       - name: Database migrations
         run: make migration-check
       - name: Automated tests and coverage
-        run: make unit phpunit-integration coverage
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          make unit phpunit-integration coverage 2>&1 | tee artifacts/tests.log
       - name: Protocol smoke tests
         run: make integration integration-client integration-broker integration-ldap
+      - name: SMTP recovery
+        run: make integration-smtp
+      - name: Independent PHP relying parties
+        run: make integration-rp
       - name: Admin browser smoke
         run: make browser-smoke
+      - name: Browser dependency audit
+        run: docker run --rm -v "$PWD/tests/Browser:/tests:ro" -w /tests node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 npm audit --audit-level=high
       - name: Composer security audit
         run: make audit
       - run: mkdir -p artifacts
+      - name: Generate web SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: sso-php-web:latest
+          output-file: artifacts/sso-php-web.spdx.json
+          upload-artifact: false
+          format: spdx-json
       - name: Generate image SBOM
-        uses: anchore/sbom-action@v0.24.0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
           image: sso-php-app:latest
           output-file: artifacts/sso-php-app.spdx.json
@@ -74,15 +102,36 @@ jobs:
           format: spdx-json
       - name: Check release artifacts before upload
         run: docker run --rm -e SSO_ENV=test -v "$PWD/artifacts:/release:ro" sso-php-test:latest php scripts/ci/secret_scan.php /release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sso-php-app.spdx.json
-          path: artifacts/sso-php-app.spdx.json
+          path: artifacts/*.spdx.json
+      - name: Scan web image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: sso-php-web:latest
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
       - name: Scan production image
-        uses: aquasecurity/trivy-action@v0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           image-ref: sso-php-app:latest
           format: table
           exit-code: "1"
-          ignore-unfixed: true
           severity: HIGH,CRITICAL
+      - name: Collect image IDs
+        if: always()
+        run: |
+          mkdir -p artifacts
+          docker image inspect --format '{{.Id}}' sso-php-app:latest sso-php-web:latest > artifacts/images.txt
+      - name: Verify reports
+        id: report_check
+        if: always()
+        run: docker run --rm -e SSO_ENV=test -v "$PWD/artifacts:/release:ro" sso-php-test:latest php scripts/ci/secret_scan.php /release
+      - name: Upload reports
+        if: always() && steps.report_check.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-reports
+          path: artifacts/

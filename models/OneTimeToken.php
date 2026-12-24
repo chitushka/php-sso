@@ -3,6 +3,10 @@
 namespace app\models;
 
 /**
+ * @property string $user_id
+ * @property string $token_hash
+ * @property string $purpose
+ * @property string $expires_at
  * @property string|null $auth_method
  * @property string|null $enrollment_hash
  */

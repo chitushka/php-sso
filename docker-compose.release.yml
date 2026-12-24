@@ -1,0 +1,14 @@
+x-app: &app
+  image: ${SSO_APP_DIGEST:?}
+  pull_policy: never
+services:
+  app: *app
+  migrate: *app
+  cleanup-scheduler: *app
+  delivery-worker: *app
+  maintenance-on: *app
+  maintenance-off: *app
+  web: &web
+    image: ${SSO_WEB_DIGEST:?}
+    pull_policy: never
+  https-proxy: *web

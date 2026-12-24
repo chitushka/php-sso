@@ -3,6 +3,7 @@
 namespace app\models;
 
 /**
+ * @property string|null $session_id
  * @property string|null $auth_method
  * @property bool $mfa_verified
  * @property int|null $auth_time

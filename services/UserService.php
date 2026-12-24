@@ -3,8 +3,6 @@
 namespace app\services;
 
 use app\models\OneTimeToken;
-use app\models\RefreshToken;
-use app\models\Session;
 use app\models\User;
 use app\services\contracts\ClockInterface;
 use app\services\results\ServiceError;
@@ -116,38 +114,38 @@ final class UserService
 
     public function update(string $id, array $body): ServiceResult
     {
-        $user = User::findOne(['id' => $id]);
-        if (!$user) {
-            return $this->failure('user_not_found', 'user not found', 404);
-        }
-
-        $previousStatus = (string)$user->status;
-        $previousEmail = User::normalizeEmail((string)$user->email);
-        $nextEmail = User::normalizeEmail((string)($body['email'] ?? ''));
-        $emailChanged = $previousEmail !== $nextEmail;
-        $statusChanged = $previousStatus !== trim((string)($body['status'] ?? ''));
-        $removesAdminAccess = $previousStatus === User::STATUS_ACTIVE
-            && trim((string)($body['status'] ?? '')) !== User::STATUS_ACTIVE
-            && $this->adminInvariant->userIsActiveAdmin($id);
-
-        $this->fillUser($user, $body);
-        $user->email = $nextEmail;
-        $user->updated_at = $this->databaseNow();
-        if ($emailChanged) {
-            $user->email_verified = false;
-        }
-        if (
-            User::find()->where(['username' => $user->username])->andWhere(['<>', 'id', $id])->exists()
-            || User::find()->where(['email' => $user->email])->andWhere(['<>', 'id', $id])->exists()
-        ) {
-            return $this->failure('user_conflict', 'username or email already exists', 409);
-        }
-
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
-            if ($removesAdminAccess) {
-                $this->adminInvariant->lock();
+            $this->adminInvariant->lock();
+            $user = AccountCredentials::lock($id);
+            if (!$user) {
+                $transaction->rollBack();
+                return $this->failure('user_not_found', 'user not found', 404);
             }
+
+            $previousStatus = (string)$user->status;
+            $previousEmail = User::normalizeEmail((string)$user->email);
+            $nextEmail = User::normalizeEmail((string)($body['email'] ?? $user->email));
+            $emailChanged = $previousEmail !== $nextEmail;
+            $statusChanged = $previousStatus !== trim((string)($body['status'] ?? $user->status));
+            $removesAdminAccess = $previousStatus === User::STATUS_ACTIVE
+                && trim((string)($body['status'] ?? $user->status)) !== User::STATUS_ACTIVE
+                && $this->adminInvariant->userIsActiveAdmin($id);
+
+            $this->fillUser($user, $body);
+            $user->email = $nextEmail;
+            $user->updated_at = $this->databaseNow();
+            if ($emailChanged) {
+                $user->email_verified = false;
+            }
+            if (
+                User::find()->where(['username' => $user->username])->andWhere(['<>', 'id', $id])->exists()
+                || User::find()->where(['email' => $user->email])->andWhere(['<>', 'id', $id])->exists()
+            ) {
+                $transaction->rollBack();
+                return $this->failure('user_conflict', 'username or email already exists', 409);
+            }
+
             if ($statusChanged || $emailChanged) {
                 $this->revokeCredentials($user);
             }
@@ -159,13 +157,6 @@ final class UserService
                     400,
                     ['details' => $user->errors]
                 );
-            }
-
-            if ($emailChanged) {
-                OneTimeToken::deleteAll([
-                    'user_id' => $user->id,
-                    'purpose' => OneTimeToken::PURPOSE_EMAIL_VERIFY,
-                ]);
             }
 
             if ($removesAdminAccess && !$this->adminInvariant->hasActiveAdmin()) {
@@ -197,17 +188,15 @@ final class UserService
 
     public function delete(string $id): ServiceResult
     {
-        $user = User::findOne(['id' => $id]);
-        if (!$user) {
-            return $this->failure('user_not_found', 'user not found', 404);
-        }
-
-        $removesAdminAccess = $this->adminInvariant->userIsActiveAdmin($id);
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
-            if ($removesAdminAccess) {
-                $this->adminInvariant->lock();
+            $this->adminInvariant->lock();
+            $user = AccountCredentials::lock($id);
+            if (!$user) {
+                $transaction->rollBack();
+                return $this->failure('user_not_found', 'user not found', 404);
             }
+            $removesAdminAccess = $this->adminInvariant->userIsActiveAdmin($id);
             $user->status = User::STATUS_DELETED;
             $user->updated_at = $this->databaseNow();
             $this->revokeCredentials($user);
@@ -252,10 +241,10 @@ final class UserService
 
     private function revokeCredentials(User $user): void
     {
-        $now = $this->databaseNow();
-        $user->tokens_invalid_before = $now;
-        Session::updateAll(['revoked_at' => $now], ['user_id' => $user->id, 'revoked_at' => null]);
-        RefreshToken::updateAll(['revoked_at' => $now], ['user_id' => $user->id, 'revoked_at' => null]);
+        AccountCredentials::revoke($user);
+        OneTimeToken::deleteAll(['user_id' => $user->id, 'purpose' => [
+            OneTimeToken::PURPOSE_PASSWORD_RESET, OneTimeToken::PURPOSE_EMAIL_VERIFY,
+        ]]);
     }
 
     private function databaseNow(): string

@@ -213,8 +213,7 @@ class OidcServiceTest extends TestCase
 
         Yii::$app->set('request', $this->bearerRequest((new JwtService())->issue($this->userId, $baseClaims)));
         $full = $controller->actionUserinfo();
-        $this->assertSame($this->username, $full['preferred_username']);
-        $this->assertSame($this->username . '@example.test', $full['email']);
+        $this->assertSame(['sub' => $this->userId], $full);
         $this->assertArrayNotHasKey('name', $full);
         $this->assertArrayNotHasKey('email_verified', $full);
 

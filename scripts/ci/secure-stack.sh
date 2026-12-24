@@ -13,6 +13,10 @@ stack run --rm cli php yii deployment/check
 stack run --rm -e SSO_DATABASE_URL_FILE=/trust/cleanup cli php yii cleanup/run
 stack up -d https-proxy
 stack run --rm cli php -d openssl.cafile=/trust/https-proxy.crt tests/Integration/secure_stack.php
+if [ -n "${SSO_LOAD_WORKERS:-}" ]; then
+    stack run --rm cli php tests/Integration/load.php "$SSO_LOAD_WORKERS" "${SSO_LOAD_ITERATIONS:-5}"
+fi
+stack exec -T postgres sh /restore.sh
 stack run --rm certificates
 stack exec -T -u postgres postgres psql -d sso -c 'SELECT pg_reload_conf()'
 stack exec -T https-proxy nginx -s reload

@@ -30,6 +30,14 @@ class PasswordPolicyTest extends TestCase
         );
     }
 
+    public function testUnicodeAndCommonPasswords(): void
+    {
+        $this->assertNull(PasswordPolicy::validate(str_repeat('я', 128)));
+        $this->assertNotNull(PasswordPolicy::validate(str_repeat('я', 11)));
+        $this->assertNotNull(PasswordPolicy::validate('Password1234'));
+        $this->assertNotNull(PasswordPolicy::validate("long-password\0"));
+    }
+
     public function testHasherUsesContractCompliantArgon2idParameters(): void
     {
         $hash = PasswordHasher::hash('compatible-password');

@@ -382,33 +382,7 @@ class MfaService
 
     public function revokeCredentials(User $user): void
     {
-        $userId = (string)$user->getPrimaryKey();
-        $invalidBefore = ApplicationRuntime::db()->createCommand(
-            "UPDATE users
-             SET tokens_invalid_before = GREATEST(
-                 now(),
-                 COALESCE(tokens_invalid_before, '-infinity'::timestamptz) + interval '1 second'
-             )
-             WHERE id = :id
-             RETURNING tokens_invalid_before",
-            [':id' => $userId]
-        )->queryScalar();
-        if ($invalidBefore === false) {
-            throw new \RuntimeException('failed to invalidate MFA credentials');
-        }
-        $user->setAttribute('tokens_invalid_before', $invalidBefore);
-        Session::updateAll(
-            ['revoked_at' => new Expression('now()')],
-            ['user_id' => $userId, 'revoked_at' => null]
-        );
-        RefreshToken::updateAll(
-            ['revoked_at' => new Expression('now()')],
-            ['user_id' => $userId, 'revoked_at' => null]
-        );
-        OneTimeToken::deleteAll([
-            'user_id' => $userId,
-            'purpose' => OneTimeToken::PURPOSE_MFA_LOGIN,
-        ]);
+        AccountCredentials::revoke($user);
     }
 
     private function totp(string $secretBytes, int $counter): string

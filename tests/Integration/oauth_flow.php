@@ -629,7 +629,7 @@ try {
         [],
         $accountToken
     );
-    assertTrue($emailRequest['status'] === 500, 'email request without configured SMTP must return 500');
+    assertTrue($emailRequest['status'] === 200 && $emailRequest['json']['status'] === 'queued', 'email request must be queued');
     $adminContract->validateResponse(
         'POST',
         '/api/v1/auth/email/request',
@@ -959,6 +959,10 @@ try {
     assertTrue(($configuration['json']['token_endpoint'] ?? '') === $configuration['json']['issuer'] . '/oauth2/token', 'OIDC discovery must include token endpoint');
     assertTrue(($configuration['json']['revocation_endpoint'] ?? '') === $configuration['json']['issuer'] . '/oauth2/revoke', 'OIDC discovery must include revocation endpoint');
     assertTrue(($configuration['json']['introspection_endpoint'] ?? '') === $configuration['json']['issuer'] . '/oauth2/introspect', 'OIDC discovery must include introspection endpoint');
+    assertTrue(
+        $configuration['json']['token_endpoint_auth_methods_supported'] === ['client_secret_basic', 'client_secret_post', 'none'],
+        'discovery must list supported token endpoint client authentication'
+    );
     assertTrue(in_array('authorization_code', $configuration['json']['grant_types_supported'] ?? [], true), 'OIDC discovery must support authorization_code');
     assertTrue(in_array('RS256', $configuration['json']['id_token_signing_alg_values_supported'] ?? [], true), 'OIDC discovery must support RS256');
 
@@ -1032,6 +1036,16 @@ try {
     assertTrue(($query['state'] ?? '') === 'state-' . $suffix, 'authorize redirect must preserve state');
     assertTrue(($query['iss'] ?? '') === $configuration['json']['issuer'], 'authorize redirect must identify the issuer');
 
+    foreach ([
+        ['application/json', '{}'],
+        ['application/x-www-form-urlencoded', 'grant_type=refresh_token&grant%5Ftype=authorization_code'],
+        ['application/x-www-form-urlencoded', 'client_id%5B%5D=client'],
+    ] as [$type, $body]) {
+        $invalid = httpRequest('POST', $baseUrl . '/oauth2/token', [
+            'headers' => ['Content-Type: ' . $type], 'body' => $body,
+        ]);
+        assertTrue($invalid['status'] === 400 && $invalid['json']['error'] === 'invalid_request', 'ambiguous form');
+    }
     $token = formRequest($baseUrl . '/oauth2/token', [
         'grant_type' => 'authorization_code',
         'code' => $query['code'],
@@ -3633,6 +3647,10 @@ try {
     assertTrue(strpos($logout['location'], 'https://rp.example.test/logout-cb') === 0, 'logout must redirect to registered uri');
     assertTrue(strpos($logout['location'], 'state=logout-state-' . $suffix) !== false, 'logout redirect must preserve state');
 
+    $worker = new \app\services\DeliveryOutbox();
+    for ($i = 0; $i < 25 && $worker->processOne(); $i++) {
+        // Доставляем уведомления в тестовый RP после завершения logout.
+    }
     $backchannel = httpRequest('GET', $backchannelUrl . '/last', [
         'headers' => ['Accept: application/json'],
     ]);
@@ -3661,6 +3679,20 @@ try {
         OPENSSL_ALGO_SHA256
     ) === 1, 'logout_token signature must validate against stored OIDC key');
 
+    $duplicate = formRequest($backchannelUrl . '/logout', ['logout_token' => $logoutToken]);
+    assertTrue($duplicate['status'] === 204, 'RP must accept a duplicate notification');
+    $replayed = httpRequest('GET', $backchannelUrl . '/last');
+    assertTrue(count($replayed['json']['seen']) === 1, 'RP must apply a logout only once per jti');
+
+    $afterLogout = jsonRequest('GET', $baseUrl . '/api/v1/auth/me', [], $adminToken);
+    assertTrue($afterLogout['status'] === 401, 'global logout invalidates previous access token');
+    $freshLogin = jsonRequest('POST', $baseUrl . '/api/v1/auth/login', [
+        'username' => $adminUsername, 'password' => $password,
+    ]);
+    $freshMfa = jsonRequest('POST', $baseUrl . '/api/v1/auth/mfa/verify', [
+        'mfa_token' => $freshLogin['json']['mfa_token'], 'code' => $mfaActivate['json']['recovery_codes'][1],
+    ]);
+    $adminToken = $freshMfa['json']['access_token'];
     $invalidMfaDisable = jsonRequest('POST', $baseUrl . '/api/v1/auth/mfa/disable', [
         'code' => 'not-a-code',
     ], $adminToken);

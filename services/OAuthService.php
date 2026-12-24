@@ -185,6 +185,7 @@ class OAuthService
         }
 
         $model = new OAuthAuthorizationCode();
+        $model->session_id = $auth['session_id'];
         $model->auth_time = $auth['auth_time'];
         $model->auth_method = $auth['auth_method'];
         $model->mfa_verified = $auth['mfa_verified'];
@@ -199,6 +200,12 @@ class OAuthService
         $model->expires_at = gmdate('Y-m-d H:i:sP', time() + 300);
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            AccountCredentials::lock($user->id);
+            $current = $this->auth->sessionAuthentication($request->cookies->getValue('sso_session', ''));
+            if (!$current || $current['user']->tokens_invalid_before !== $user->tokens_invalid_before) {
+                $transaction->rollBack();
+                return $this->authorizeRedirectError($redirectUri, $state, 'login_required', 'authentication changed');
+            }
             if (!$model->save(false)) {
                 throw new \RuntimeException('failed to persist authorization code');
             }
@@ -404,6 +411,7 @@ class OAuthService
     {
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            AccountCredentials::lock($userId);
             $deleted = ApplicationRuntime::db()->createCommand()->delete('user_consents', [
                 'user_id' => $userId,
                 'client_id' => $clientId,
@@ -413,6 +421,9 @@ class OAuthService
                     ['revoked_at' => new Expression('now()')],
                     ['user_id' => $userId, 'client_id' => $clientId, 'revoked_at' => null]
                 );
+                ApplicationRuntime::db()->createCommand()->delete('oauth_authorization_codes', [
+                    'user_id' => $userId, 'client_id' => $clientId, 'used_at' => null,
+                ])->execute();
                 AuditService::record($userId, 'consent_revoked', 'oauth_client', $clientId);
             }
             $transaction->commit();
@@ -447,6 +458,11 @@ class OAuthService
 
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            AccountCredentials::lock($user->id);
+            if (!$this->auth->userBySession($request->cookies->getValue('sso_session', ''))) {
+                $transaction->rollBack();
+                return $this->oauthFail(401, 'login_required', 'no active session');
+            }
             $existing = ApplicationRuntime::db()->createCommand(
                 'SELECT scopes FROM user_consents WHERE user_id = :user_id AND client_id = :client_id FOR UPDATE',
                 [':user_id' => $user->id, ':client_id' => $client->client_id]
@@ -480,13 +496,11 @@ class OAuthService
         $redirect = $this->logoutParameter($request, 'post_logout_redirect_uri');
         $state = $this->logoutParameter($request, 'state');
         $client = null;
-        $subject = '';
         $hintClaims = null;
 
         if ($hint !== '') {
             $hintClaims = $this->oidc->verifyIdTokenHint($hint);
             if ($hintClaims) {
-                $subject = (string)$hintClaims['sub'];
                 $client = OAuthClient::findOne(['client_id' => (string)$hintClaims['aud'], 'enabled' => true]);
                 if (!$user && !empty($hintClaims['sub']) && $request->isPost) {
                     $user = User::findOne(['id' => (string)$hintClaims['sub'], 'status' => User::STATUS_ACTIVE]);
@@ -496,8 +510,9 @@ class OAuthService
 
         // Top-level GET допустим только как RP-initiated logout, привязанный к текущей browser-сессии.
         if (
-            $request->isGet
-            && (!$user || !$hintClaims || !$client || !hash_equals((string)$user->id, (string)$hintClaims['sub']))
+            ($request->isGet && !$user)
+            || (($request->isGet || $hint !== '') && (!$hintClaims || !$client || !$user
+                || !hash_equals((string)$user->id, (string)$hintClaims['sub'])))
         ) {
             return $this->oauthFail(400, 'invalid_request', 'GET logout requires a valid id_token_hint for the active session');
         }
@@ -513,21 +528,9 @@ class OAuthService
 
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
-            if ($sessionToken !== '') {
-                Session::updateAll(
-                    ['revoked_at' => new Expression('now()')],
-                    ['token_hash' => hash('sha256', $sessionToken), 'revoked_at' => null]
-                );
-            }
             if ($user) {
-                RefreshToken::updateAll(
-                    ['revoked_at' => new Expression('now()')],
-                    ['user_id' => $user->id, 'revoked_at' => null]
-                );
+                AccountCredentials::revoke($user);
                 AuditService::record($user->id, 'logout', 'user', $user->id);
-                if ($subject === '') {
-                    $subject = $user->id;
-                }
             }
             $transaction->commit();
         } catch (\Throwable $exception) {
@@ -535,14 +538,6 @@ class OAuthService
                 $transaction->rollBack();
             }
             return $this->oauthFail(500, 'server_error', 'logout failed');
-        }
-
-        if ($client && $client->backchannel_logout_uri && $subject !== '') {
-            $this->oidc->sendBackchannelLogout(
-                $subject,
-                $client->client_id,
-                (string)$client->backchannel_logout_uri
-            );
         }
 
         if ($redirect === '') {
@@ -622,12 +617,24 @@ class OAuthService
         return $base . '?' . implode('&', $parts) . $fragment;
     }
 
+    private function lockGrantOwner(string $table, string $column, string $token): void
+    {
+        $id = ApplicationRuntime::db()->createCommand(
+            "SELECT user_id FROM {$table} WHERE {$column} = :hash",
+            [':hash' => hash('sha256', $token)]
+        )->queryScalar();
+        if ($id) {
+            AccountCredentials::lock((string)$id);
+        }
+    }
+
     private function authorizationCodeToken(Request $request, OAuthClient $client): ServiceResult
     {
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            $this->lockGrantOwner('oauth_authorization_codes', 'code_hash', (string)$request->post('code'));
             $code = ApplicationRuntime::db()->createCommand(
-                'SELECT id, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, auth_time, auth_method, mfa_verified
+                'SELECT id, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, nonce, auth_time, auth_method, mfa_verified, session_id
                  FROM oauth_authorization_codes
                  WHERE code_hash = :code_hash AND used_at IS NULL AND expires_at > now()
                  FOR UPDATE',
@@ -656,7 +663,9 @@ class OAuthService
                 null,
                 (int)$code['auth_time'],
                 (string)$code['auth_method'],
-                (bool)$code['mfa_verified']
+                (bool)$code['mfa_verified'],
+                $code['session_id'],
+                null
             );
             $transaction->commit();
             return $result;
@@ -676,6 +685,7 @@ class OAuthService
         }
 
         $transaction = ApplicationRuntime::db()->beginTransaction();
+        $this->lockGrantOwner('refresh_tokens', 'token_hash', $refreshToken);
         $oldId = ApplicationRuntime::db()->createCommand(
             'SELECT id FROM refresh_tokens WHERE token_hash = :hash AND client_id = :client_id FOR UPDATE',
             [':hash' => hash('sha256', $refreshToken), ':client_id' => $client->client_id]
@@ -687,7 +697,10 @@ class OAuthService
             return $this->oauthFail(400, 'invalid_grant', 'grant is invalid, expired or revoked');
         }
 
-        if ($old->revoked_at || strtotime($old->expires_at) <= time()) {
+        if (
+            $old->revoked_at || !$old->family_expires_at || strtotime($old->expires_at) <= time()
+            || strtotime($old->family_expires_at) <= time()
+        ) {
             $transaction->rollBack();
             return $this->oauthFail(400, 'invalid_grant', 'grant is invalid, expired or revoked');
         }
@@ -735,7 +748,9 @@ class OAuthService
                 (string)$old->family_id,
                 $old->auth_time === null ? strtotime((string)$old->created_at) : (int)$old->auth_time,
                 (string)$old->auth_method,
-                (bool)$old->mfa_verified
+                (bool)$old->mfa_verified,
+                $old->session_id,
+                $old->family_expires_at
             );
             $transaction->commit();
             return $result;
@@ -792,7 +807,9 @@ class OAuthService
         ?string $familyId,
         int $authTime,
         string $method,
-        bool $verified
+        bool $verified,
+        ?string $sessionId,
+        ?string $familyExpiresAt
     ): ServiceResult {
         $user = User::findOne(['id' => $userId, 'status' => User::STATUS_ACTIVE]);
         if (!$user || ((new MfaService())->required($user) && !$verified)) {
@@ -803,11 +820,17 @@ class OAuthService
             'client_id' => $client->client_id,
             'aud' => ApplicationRuntime::param('apiAudience'),
             'purpose' => JwtService::PURPOSE_OAUTH_USER,
+            'credential_version' => (string)$user->tokens_invalid_before,
             'mfa_verified' => $verified,
-            'username' => $user ? $user->username : '',
-            'email' => $user ? $user->email : '',
-            'source' => $user ? $user->source : '',
         ];
+        $scopes = $this->splitScopes($scope);
+        if (in_array('profile', $scopes, true)) {
+            $claims['username'] = $user->username;
+            $claims['source'] = $user->source;
+        }
+        if (in_array('email', $scopes, true)) {
+            $claims['email'] = $user->email;
+        }
         if ($scope !== '') {
             $claims['scope'] = $scope;
         }
@@ -823,11 +846,23 @@ class OAuthService
         $rt->auth_method = $method;
         $rt->mfa_verified = $verified;
         $rt->auth_time = $authTime;
-        $rt->expires_at = gmdate('Y-m-d H:i:sP', time() + (int)ApplicationRuntime::param('refreshTokenTtl'));
+        $rt->session_id = $sessionId;
+        $ttl = (int)ApplicationRuntime::param('refreshTokenTtl');
+        if ((new AdminInvariantService())->userIsActiveAdmin($userId)) {
+            $ttl = min($ttl, 28800);
+        }
+        $rt->family_expires_at = $familyExpiresAt ?? gmdate('Y-m-d H:i:sP', time() + $ttl);
+        $rt->expires_at = $rt->family_expires_at;
         if (!$rt->save(false)) {
             throw new \RuntimeException('failed to persist refresh token');
         }
 
+        if ($sessionId !== null) {
+            ApplicationRuntime::db()->createCommand(
+                'INSERT INTO session_clients(session_id,client_id) VALUES (:session,:client) ON CONFLICT DO NOTHING',
+                [':session' => $sessionId, ':client' => $client->client_id]
+            )->execute();
+        }
         $data = [
             'access_token' => $accessToken,
             'token_type' => 'Bearer',
@@ -841,7 +876,8 @@ class OAuthService
                 $userId,
                 $client->client_id,
                 $nonce,
-                $authTime
+                $authTime,
+                $scope
             );
         }
 

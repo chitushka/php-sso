@@ -3,8 +3,6 @@
 namespace app\services;
 
 use app\models\OneTimeToken;
-use app\models\RefreshToken;
-use app\models\Session;
 use app\models\User;
 use yii\db\Expression;
 
@@ -20,8 +18,22 @@ class AccountService
             return;
         }
 
-        // Login identifier имеет явный приоритет, чтобы совпадение username одной
-        // учётной записи с email другой не приводило к недетерминированному выбору.
+        $started = hrtime(true);
+        try {
+            $this->queuePasswordReset($login);
+        } catch (\Throwable $exception) {
+            \Yii::error('password recovery could not be queued', 'mail');
+        } finally {
+            $delay = 100000 - (int)((hrtime(true) - $started) / 1000);
+            if ($delay > 0) {
+                usleep($delay);
+            }
+        }
+    }
+
+    private function queuePasswordReset(string $login): void
+    {
+        // При совпадении имени и адреса приоритет имеет имя пользователя.
         $user = User::findOne(['username' => $login]);
         if (!$user) {
             $user = User::findOne(['email' => User::normalizeEmail($login)]);
@@ -32,7 +44,29 @@ class AccountService
 
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            $user = $this->currentPrincipal($user);
+            if (
+                !$user || $user->source !== User::SOURCE_LOCAL
+                || ($user->username !== $login && $user->email !== User::normalizeEmail($login))
+            ) {
+                $transaction->rollBack();
+                return;
+            }
+            $outbox = new DeliveryOutbox();
+            if (!$outbox->canSend($user->id, $user->email)) {
+                $transaction->rollBack();
+                return;
+            }
             $token = $this->createToken($user, OneTimeToken::PURPOSE_PASSWORD_RESET, self::RESET_TTL);
+            $link = $this->issuerUrl('/reset-password?token=' . rawurlencode($token));
+            $body = sprintf(
+                "Hello %s,\n\nA password reset was requested for your account.\nOpen the link below within 1 hour to set a new password:\n\n%s\n\nIf you did not request this, ignore this message.",
+                $user->username,
+                $link
+            );
+            $outbox->enqueue('mail', $user->id, [
+                'to' => $user->email, 'subject' => 'Password reset', 'body' => $body,
+            ], hash('sha256', $token));
             AuditService::record($user->id, 'password_reset_requested', 'user', $user->id, true);
             $transaction->commit();
         } catch (\Throwable $exception) {
@@ -41,14 +75,6 @@ class AccountService
             }
             throw $exception;
         }
-        $link = $this->issuerUrl('/reset-password?token=' . rawurlencode($token));
-        $body = sprintf(
-            "Hello %s,\n\nA password reset was requested for your account.\nOpen the link below within 1 hour to set a new password:\n\n%s\n\nIf you did not request this, ignore this message.",
-            $user->username,
-            $link
-        );
-
-        (new MailService())->send((string)$user->email, 'Password reset', $body);
     }
 
     public function resetPassword(string $token, string $password): array
@@ -67,14 +93,13 @@ class AccountService
             }
 
             $user->password_hash = PasswordHasher::hash($password);
-            $user->tokens_invalid_before = new Expression('now()');
-            if (!$user->save(false, ['password_hash', 'tokens_invalid_before'])) {
+            if (!$user->save(false, ['password_hash'])) {
                 throw new \RuntimeException('failed to update password');
             }
-
-            // Reset считается компрометацией старых credentials: отзываем все сессии и refresh tokens.
-            Session::updateAll(['revoked_at' => new Expression('now()')], ['user_id' => $user->id, 'revoked_at' => null]);
-            RefreshToken::updateAll(['revoked_at' => new Expression('now()')], ['user_id' => $user->id, 'revoked_at' => null]);
+            AccountCredentials::revoke($user);
+            OneTimeToken::deleteAll([
+                'user_id' => $user->id, 'purpose' => OneTimeToken::PURPOSE_PASSWORD_RESET, 'used_at' => null,
+            ]);
             AuditService::record($user->id, 'password_reset_completed', 'user', $user->id, true);
             $transaction->commit();
         } catch (\Throwable $exception) {
@@ -94,23 +119,25 @@ class AccountService
             return ['status' => 400, 'data' => ['error' => $passwordError]];
         }
 
-        if ($user->source !== User::SOURCE_LOCAL || !$user->password_hash) {
-            return ['status' => 400, 'data' => ['error' => 'password is managed externally for this account']];
-        }
-
-        if (!PasswordHasher::verify($oldPassword, (string)$user->password_hash)) {
-            return ['status' => 400, 'data' => ['error' => 'current password is incorrect']];
-        }
-
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            $user = $this->currentPrincipal($user);
+            if (!$user || $user->source !== User::SOURCE_LOCAL || !$user->password_hash) {
+                $transaction->rollBack();
+                return ['status' => 400, 'data' => ['error' => 'password is managed externally for this account']];
+            }
+            if (!PasswordHasher::verify($oldPassword, $user->password_hash)) {
+                $transaction->rollBack();
+                return ['status' => 400, 'data' => ['error' => 'current password is incorrect']];
+            }
             $user->password_hash = PasswordHasher::hash($newPassword);
-            $user->tokens_invalid_before = new Expression('now()');
-            if (!$user->save(false, ['password_hash', 'tokens_invalid_before'])) {
+            if (!$user->save(false, ['password_hash'])) {
                 throw new \RuntimeException('failed to update password');
             }
-            Session::updateAll(['revoked_at' => new Expression('now()')], ['user_id' => $user->id, 'revoked_at' => null]);
-            RefreshToken::updateAll(['revoked_at' => new Expression('now()')], ['user_id' => $user->id, 'revoked_at' => null]);
+            AccountCredentials::revoke($user);
+            OneTimeToken::deleteAll([
+                'user_id' => $user->id, 'purpose' => OneTimeToken::PURPOSE_PASSWORD_RESET, 'used_at' => null,
+            ]);
             AuditService::record($user->id, 'password_changed', 'user', $user->id, true);
             $transaction->commit();
         } catch (\Throwable $exception) {
@@ -125,30 +152,55 @@ class AccountService
 
     public function updateProfile(User $user, array $body): array
     {
-        foreach (['first_name', 'last_name'] as $field) {
-            if (array_key_exists($field, $body)) {
-                $user->{$field} = trim((string)$body[$field]);
+        $transaction = ApplicationRuntime::db()->beginTransaction();
+        try {
+            $user = $this->currentPrincipal($user);
+            if (!$user) {
+                $transaction->rollBack();
+                return ['status' => 401, 'data' => ['error' => 'authentication changed']];
             }
-        }
-
-        if (array_key_exists('attributes', $body)) {
-            $attributes = $this->normalizeAttributes($body['attributes']);
-            if ($attributes === null) {
-                return ['status' => 400, 'data' => ['error' => 'attributes must be an object with scalar values']];
+            foreach (['first_name', 'last_name'] as $field) {
+                if (array_key_exists($field, $body)) {
+                    $user->{$field} = trim((string)$body[$field]);
+                }
             }
-            $user->attributes = json_encode($attributes);
+
+            if (array_key_exists('attributes', $body)) {
+                $attributes = $this->normalizeAttributes($body['attributes']);
+                if ($attributes === null) {
+                    $transaction->rollBack();
+                    return ['status' => 400, 'data' => ['error' => 'attributes must be an object with scalar values']];
+                }
+                $user->attributes = json_encode($attributes);
+            }
+
+            $user->updated_at = new Expression('now()');
+
+            if (!$user->save(false, ['first_name', 'last_name', 'attributes', 'updated_at'])) {
+                $transaction->rollBack();
+                return ['status' => 400, 'data' => ['error' => 'invalid profile payload']];
+            }
+            $user->refresh();
+
+            AuditService::record($user->id, 'profile_updated', 'user', $user->id);
+
+            $transaction->commit();
+            return ['status' => 200, 'data' => $user->publicData()];
+        } catch (\Throwable $exception) {
+            if ($transaction->isActive) {
+                $transaction->rollBack();
+            }
+            return ['status' => 500, 'data' => ['error' => 'failed to update profile']];
         }
+    }
 
-        $user->updated_at = new Expression('now()');
-
-        if (!$user->save(false, ['first_name', 'last_name', 'attributes', 'updated_at'])) {
-            return ['status' => 400, 'data' => ['error' => 'invalid profile payload']];
-        }
-        $user->refresh();
-
-        AuditService::record($user->id, 'profile_updated', 'user', $user->id);
-
-        return ['status' => 200, 'data' => $user->publicData()];
+    private function currentPrincipal(User $principal): ?User
+    {
+        $current = AccountCredentials::lock($principal->id);
+        return $current && $current->status === User::STATUS_ACTIVE
+            && $current->source === $principal->source
+            && $current->tokens_invalid_before === $principal->tokens_invalid_before
+            ? $current : null;
     }
 
     private function normalizeAttributes($value): ?array
@@ -176,7 +228,26 @@ class AccountService
 
         $transaction = ApplicationRuntime::db()->beginTransaction();
         try {
+            $user = $this->currentPrincipal($user);
+            if (!$user || $user->source !== User::SOURCE_LOCAL || $user->email_verified) {
+                $transaction->rollBack();
+                return ['status' => 400, 'data' => ['error' => 'email cannot be verified']];
+            }
+            $outbox = new DeliveryOutbox();
+            if (!$outbox->canSend($user->id, $user->email)) {
+                $transaction->rollBack();
+                return ['status' => 429, 'data' => ['error' => 'too many requests']];
+            }
             $token = $this->createToken($user, OneTimeToken::PURPOSE_EMAIL_VERIFY, self::VERIFY_TTL);
+            $link = $this->issuerUrl('/verify-email?token=' . rawurlencode($token));
+            $body = sprintf(
+                "Hello %s,\n\nConfirm your email address by opening the link below within 24 hours:\n\n%s",
+                $user->username,
+                $link
+            );
+            $outbox->enqueue('mail', $user->id, [
+                'to' => $user->email, 'subject' => 'Verify your email', 'body' => $body,
+            ], hash('sha256', $token));
             AuditService::record($user->id, 'email_verification_requested', 'user', $user->id);
             $transaction->commit();
         } catch (\Throwable $exception) {
@@ -185,18 +256,7 @@ class AccountService
             }
             return ['status' => 500, 'data' => ['error' => 'failed to create verification token']];
         }
-        $link = $this->issuerUrl('/verify-email?token=' . rawurlencode($token));
-        $body = sprintf(
-            "Hello %s,\n\nConfirm your email address by opening the link below within 24 hours:\n\n%s",
-            $user->username,
-            $link
-        );
-
-        if (!(new MailService())->send((string)$user->email, 'Verify your email', $body)) {
-            return ['status' => 500, 'data' => ['error' => 'failed to send verification email']];
-        }
-
-        return ['status' => 200, 'data' => ['status' => 'sent']];
+        return ['status' => 200, 'data' => ['status' => 'queued']];
     }
 
     public function verifyEmail(string $token): array
@@ -234,6 +294,7 @@ class AccountService
     private function createToken(User $user, string $purpose, int $ttl): string
     {
         $token = JwtService::base64url(random_bytes(32));
+        OneTimeToken::deleteAll(['user_id' => $user->id, 'purpose' => $purpose, 'used_at' => null]);
         $model = new OneTimeToken();
         $model->user_id = $user->id;
         $model->purpose = $purpose;
@@ -252,15 +313,21 @@ class AccountService
             return null;
         }
 
-        $userId = ApplicationRuntime::db()->createCommand(
-            'UPDATE one_time_tokens SET used_at = now() WHERE purpose = :purpose AND token_hash = :hash AND used_at IS NULL AND expires_at > now() RETURNING user_id',
-            [
-                ':purpose' => $purpose,
-                ':hash' => hash('sha256', $token),
-            ]
-        )->queryScalar();
-
-        return $userId ? User::findOne(['id' => $userId]) : null;
+        $where = ['purpose' => $purpose, 'token_hash' => hash('sha256', $token), 'used_at' => null];
+        $grant = OneTimeToken::findOne($where);
+        $user = $grant ? AccountCredentials::lock($grant->user_id) : null;
+        if (
+            !$user || $user->source !== User::SOURCE_LOCAL || !$user->password_hash
+            || ($user->status !== User::STATUS_ACTIVE
+                && !($purpose === OneTimeToken::PURPOSE_EMAIL_VERIFY && $user->status === User::STATUS_PENDING))
+        ) {
+            return null;
+        }
+        $used = OneTimeToken::updateAll(
+            ['used_at' => new Expression('clock_timestamp()')],
+            ['and', $where, ['user_id' => $user->id], ['>', 'expires_at', new Expression('clock_timestamp()')]]
+        );
+        return $used === 1 ? $user : null;
     }
 
     private function issuerUrl(string $path): string

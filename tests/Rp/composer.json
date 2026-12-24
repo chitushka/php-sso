@@ -1,0 +1,10 @@
+{
+    "require": {
+        "jumbojett/openid-connect-php": "1.0.2",
+        "league/oauth2-client": "2.10.0"
+    },
+    "config": {
+        "platform": {"php": "8.4.0"},
+        "allow-plugins": false
+    }
+}

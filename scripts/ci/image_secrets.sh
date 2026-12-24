@@ -17,6 +17,6 @@ docker build --target production -t sso-php-app:latest .
 docker build -f docker/nginx/Dockerfile -t sso-php-web:latest .
 for image in sso-php-app sso-php-test sso-php-web; do
     docker image save "$image:latest" -o "$work/image.tar"
-    docker run --rm -e SSO_ENV=test -v "$work:/check:ro" python:3.13-slim \
+    docker run --rm -e SSO_ENV=test -v "$work:/check:ro" python:3.13-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc \
         python /check/src/scripts/ci/scan_layers.py /check/image.tar /check/marker
 done

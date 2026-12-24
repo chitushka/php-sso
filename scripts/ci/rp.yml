@@ -1,0 +1,23 @@
+services:
+  rp-app:
+    extends:
+      file: docker-compose.yml
+      service: test
+    profiles: [test]
+    image: sso-php-test:latest
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8081/health/live') === false ? 1 : 0);"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    environment:
+      SSO_ISSUER: http://rp-app:8081
+      SSO_API_AUDIENCE: http://rp-app:8081/api
+      SSO_TEST_BASE_URL: http://rp-app:8081
+      SSO_TEST_RP_URL: http://rp:8090
+    command: [sh, -lc, "php scripts/ci/prepare_test_database.php && php yii migrate --interactive=0 && exec php -S 0.0.0.0:8081 -t web web/router.php"]
+  rp:
+    build:
+      context: .
+      dockerfile: tests/Rp/Dockerfile
+    environment: {SSO_ENV: test}

@@ -1,0 +1,20 @@
+services:
+  backup:
+    image: postgres:17@sha256:a426e44bac0b759c95894d68e1a0ac03ecc20b619f498a91aae373bf06d8508d
+    user: "999:999"
+    entrypoint: ["/bin/sh", "/operator/backup.sh"]
+    environment:
+      BACKUP_PATH: /archive
+      BACKUP_KEY_VERSION: ${SSO_BACKUP_KEY_VERSION:?}
+      APP_DIGEST: ${SSO_APP_DIGEST:?}
+      WEB_DIGEST: ${SSO_WEB_DIGEST:?}
+    read_only: true
+    tmpfs: [/tmp:uid=999,gid=999,mode=0700]
+    volumes:
+      - ./docker/postgres:/operator:ro
+      - ${SSO_BACKUP_DIR:?}:/archive
+      - ${SSO_SECRET_DIR:?}/backup-service:/run/secrets/backup-service:ro
+      - ${SSO_SECRET_DIR:?}/backup-pass:/run/secrets/backup-pass:ro
+      - ${SSO_SECRET_DIR:?}/postgres-ca.pem:/run/secrets/postgres-ca:ro
+      - ${SSO_SECRET_DIR:?}/backup-certificate.pem:/run/secrets/backup-certificate:ro
+    security_opt: [no-new-privileges:true]

@@ -73,6 +73,7 @@ class OidcService
             'jwks_uri' => $issuer . '/.well-known/jwks.json',
             'end_session_endpoint' => $issuer . '/oauth2/logout',
             'response_types_supported' => ['code'],
+            'token_endpoint_auth_methods_supported' => ['client_secret_basic', 'client_secret_post', 'none'],
             'grant_types_supported' => ['authorization_code', 'refresh_token', 'client_credentials'],
             'subject_types_supported' => ['public'],
             'id_token_signing_alg_values_supported' => ['RS256'],
@@ -134,7 +135,8 @@ class OidcService
         string $userId,
         string $audience,
         string $nonce = '',
-        ?int $authTime = null
+        ?int $authTime = null,
+        string $scope = 'openid profile email'
     ): string {
         $key = $this->activeKey();
         $user = User::findOne(['id' => $userId]);
@@ -147,9 +149,14 @@ class OidcService
             'iat' => $now,
             'exp' => $now + (int)ApplicationRuntime::param('accessTokenTtl'),
             'auth_time' => $authTime ?? $now,
-            'preferred_username' => $user ? $user->username : '',
-            'email' => $user ? $user->email : '',
         ];
+        $scopes = preg_split('/\s+/', trim($scope));
+        if ($user && in_array('profile', $scopes, true)) {
+            $payload['preferred_username'] = $user->username;
+        }
+        if ($user && in_array('email', $scopes, true)) {
+            $payload['email'] = $user->email;
+        }
         if ($nonce !== '') {
             $payload['nonce'] = $nonce;
         }
@@ -163,7 +170,7 @@ class OidcService
         return $header . '.' . $body . '.' . JwtService::base64url($signature);
     }
 
-    public function issueLogoutToken(string $subject, string $clientId): string
+    public function issueLogoutToken(string $subject, string $clientId, ?string $jti = null): string
     {
         $key = $this->activeKey();
         $now = time();
@@ -173,7 +180,7 @@ class OidcService
             'aud' => $clientId,
             'iat' => $now,
             'exp' => $now + 120,
-            'jti' => (string)ApplicationRuntime::db()->createCommand('SELECT gen_random_uuid()')->queryScalar(),
+            'jti' => $jti ?? (string)ApplicationRuntime::db()->createCommand('SELECT gen_random_uuid()')->queryScalar(),
             'events' => [
                 'http://schemas.openid.net/event/backchannel-logout' => new \stdClass(),
             ],
@@ -186,20 +193,6 @@ class OidcService
         }
 
         return $header . '.' . $body . '.' . JwtService::base64url($signature);
-    }
-
-    public function sendBackchannelLogout(string $subject, string $clientId, string $uri): void
-    {
-        $body = http_build_query([
-            'logout_token' => $this->issueLogoutToken($subject, $clientId),
-        ]);
-        // Ошибка уведомления RP не должна отменять локальный logout.
-        (new OutboundHttpService())->request(
-            $uri,
-            'POST',
-            $body,
-            ['Content-Type: application/x-www-form-urlencoded']
-        );
     }
 
     public function verifyIdTokenHint(string $token): ?array

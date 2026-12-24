@@ -20,13 +20,21 @@ return [
         if (app\components\MaintenanceMode::apply(Yii::$app->request, Yii::$app->response)) {
             Yii::$app->end(0, Yii::$app->response);
         }
-        (new app\services\MetricsService())->begin();
+        try {
+            (new app\services\MetricsService())->begin();
+        } catch (\Throwable $exception) {
+            Yii::warning('metrics unavailable', 'metrics');
+        }
     },
     'on afterRequest' => static function (): void {
         if (app\components\MaintenanceMode::blockedCurrentRequest()) {
             return;
         }
-        (new app\services\MetricsService())->end(Yii::$app->request, Yii::$app->response);
+        try {
+            (new app\services\MetricsService())->end(Yii::$app->request, Yii::$app->response);
+        } catch (\Throwable $exception) {
+            Yii::warning('metrics unavailable', 'metrics');
+        }
     },
     'controllerMap' => [
         'oauth' => [
@@ -84,6 +92,7 @@ return [
                 if (
                     strpos($path, '/api/v1/auth/') === 0
                     || in_array($path, [
+                        '/oauth2/userinfo',
                         '/oauth2/authorize',
                         '/oauth2/token',
                         '/oauth2/revoke',

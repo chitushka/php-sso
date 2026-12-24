@@ -80,7 +80,7 @@
           body: JSON.stringify({ login: this.forgotForm.login })
         });
         this.forgotForm.login = '';
-        this.message = 'If the account exists, a reset link was sent.';
+        this.message = 'If the account is eligible, a reset link will be sent.';
         this.view = 'login';
       },
       async resetPassword() {
@@ -115,7 +115,7 @@
       },
       async requestEmailVerification() {
         await this.api('/api/v1/auth/email/request', { method: 'POST' });
-        this.message = 'Verification email sent.';
+        this.message = 'Verification email queued. You can resend it in one minute.';
       },
       async verifyEmail(token) {
         await this.api('/api/v1/auth/email/verify', {

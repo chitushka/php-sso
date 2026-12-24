@@ -15,8 +15,8 @@ $username = 'rp-client-user-' . $suffix;
 $password = 'IntegrationPass123!';
 $clientId = 'rp-client-' . $suffix;
 $clientSecret = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-$redirectUri = 'http://external-client.example.test/callback';
-$logoutRedirectUri = 'http://external-client.example.test/logout';
+$redirectUri = 'https://external-client.example.test/callback';
+$logoutRedirectUri = 'https://external-client.example.test/logout';
 $createdUserIds = [];
 $createdClientDbIds = [];
 
@@ -200,6 +200,29 @@ try {
         'csrf_token' => 'mismatched-csrf-token',
     ]);
     assertTrue($mismatchedRestoreCsrf['status'] === 403, 'session restore with mismatched CSRF token must return 403');
+
+    $rp = getenv('SSO_TEST_RP_URL');
+    if ($rp) {
+        foreach (['oidc', 'oauth'] as $library) {
+            $start = jsonRequest('POST', $rp, [
+                'library' => $library, 'id' => $clientId, 'secret' => $clientSecret,
+            ]);
+            assertTrue(
+                $start['status'] >= 300 && $start['status'] < 400,
+                $library . ' must start authorization, status ' . $start['status']
+            );
+            $authorized = httpRequest('GET', $start['location'], ['cookies' => $sessionCookie]);
+            assertTrue(strpos($authorized['location'], $redirectUri) === 0, 'RP callback expected');
+            $result = httpRequest('GET', $rp . '?' . parse_url($authorized['location'], PHP_URL_QUERY), [
+                'cookies' => $start['cookies'],
+            ]);
+            assertTrue(
+                ($result['json']['sub'] ?? null) === $userId,
+                $library . ' subject must match, status ' . $result['status'] . ' ' . ($result['json']['error'] ?? '')
+            );
+            echo $library . " interoperability passed\n";
+        }
+    }
 
     $verifier = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');

@@ -6,6 +6,7 @@ use app\components\Rfc3339;
 use yii\db\ArrayExpression;
 
 /**
+ * @property string|null $backchannel_logout_uri
  * @property string $client_id
  */
 class OAuthClient extends ValidatedActiveRecord
