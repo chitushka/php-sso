@@ -79,7 +79,7 @@ jobs:
           name: sso-php-app.spdx.json
           path: artifacts/sso-php-app.spdx.json
       - name: Scan production image
-        uses: aquasecurity/trivy-action@v0.35.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: sso-php-app:latest
           format: table
