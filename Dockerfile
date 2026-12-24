@@ -2,14 +2,14 @@ ARG PHP_VERSION=8.4
 ARG PHP_DIGEST=43e1ac38217031dbbecae60e84ccf8593722031559178d199bf56adb0145d5d0
 ARG PHP_DEBIAN_SUITE=bookworm
 
-FROM composer:2@sha256:af98f42dfff7c68ba8d53c2164fd9fde1087b7d449514baa38c418b1f6bc4bac AS vendor-production
+FROM composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS vendor-production
 WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --prefer-dist --no-progress \
     --optimize-autoloader \
     --ignore-platform-req=ext-ldap --ignore-platform-req=ext-pdo_pgsql
 
-FROM composer:2@sha256:af98f42dfff7c68ba8d53c2164fd9fde1087b7d449514baa38c418b1f6bc4bac AS vendor-test
+FROM composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS vendor-test
 WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-interaction --prefer-dist --no-progress --optimize-autoloader \
